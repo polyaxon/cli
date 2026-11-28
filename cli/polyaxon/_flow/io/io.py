@@ -940,12 +940,14 @@ class V1IO(BaseSchemaModel):
             validation = {}
         if isinstance(validation, dict):
             validation = V1Validation(**validation)
+        elif validation:
+            validation = validation.model_copy()
         if values.get("options") is not None:
             validation.options = values.pop("options")
         if values.get("delay_validation") is not None:
             validation.delay = values.pop("delay_validation")
         if validation:
-            values["validation"] = validation.to_dict()
+            values["validation"] = validation
         return values
 
     @skip_partial_after

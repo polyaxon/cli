@@ -1,11 +1,12 @@
 from collections import OrderedDict
 import pytest
 from unittest.mock import patch
+import warnings
 
 from clipped.compact.pydantic import ValidationError
 from clipped.utils.assertions import assert_equal_dict
 from polyaxon import types
-from polyaxon._flow.io import V1IO
+from polyaxon._flow.io import V1IO, V1Validation
 from polyaxon._utils.test_utils import BaseTestCase
 from polyaxon.exceptions import PolyaxonValidationError
 
@@ -53,6 +54,30 @@ class TestV1IO(BaseTestCase):
             config = V1IO.model_construct(**values)
             with self.assertRaisesRegex(ValueError, "cannot be a flag"):
                 V1IO.model_validate(config)
+
+    def test_validation_stays_a_model_after_assignment(self):
+        for extra in (
+            {"options": [1, 2]},
+            {"validation": {"gt": 0, "lt": 5}},
+            {"validation": {"gt": 0}, "options": [1, 2]},
+            {"options": [1, 2], "delayValidation": True},
+            {"validation": V1Validation(gt=0)},
+        ):
+            with self.subTest(extra=extra):
+                config = V1IO.from_dict({"name": "x", "type": "int", **extra})
+                config.is_optional = True
+                assert isinstance(config.validation, V1Validation)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error")
+                    config.to_dict()
+
+    def test_reused_validation_is_not_shared_or_mutated(self):
+        validation = V1Validation(gt=0)
+        first = V1IO(name="a", type="int", validation=validation)
+        V1IO(name="b", type="int", validation=validation, options=[1, 2])
+
+        assert first.validation.options is None
+        assert validation.options is None
 
     def test_wrong_io_config(self):
         # No name
