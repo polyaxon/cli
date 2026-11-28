@@ -7,7 +7,7 @@ import pytest
 from tempfile import TemporaryDirectory
 import yaml
 
-from clipped.compact.pydantic import ValidationError
+from clipped.compact.pydantic import ConfigDict, ValidationError
 from polyaxon._config.spec import ConfigSpec
 from polyaxon._flow.component.component import V1Component
 from polyaxon._flow.operations.compiled_operation import V1CompiledOperation
@@ -426,8 +426,7 @@ class TestSharedSpecification(BaseTestCase):
 
     def test_read_model_preserves_extra_values(self):
         class ExtraFile(V1Polyaxonfile):
-            class Config:
-                extra = "allow"
+            model_config = ConfigDict(extra="allow")
 
         source = ExtraFile.from_dict({"extra_value": {"items": []}})
 
