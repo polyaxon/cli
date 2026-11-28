@@ -319,7 +319,6 @@ class DeploymentConfig(BaseSchemaModel):
                 compiler=self.compiler,
                 worker=self.worker,
                 beat=self.beat,
-                clean_hooks=self.clean_hooks,
                 api_hooks=self.api_hooks,
                 flower=self.flower,
                 postgresql=self.postgresql,

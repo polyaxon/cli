@@ -501,15 +501,17 @@ class TestDeploymentConfig(BaseTestCase):
                 }
             )
 
-    def test_deploy_config_clean_hooks_not_allowed_for_agent(self):
+    def test_deploy_config_clean_hooks_allowed_for_agent(self):
         clean_hooks = {"image": "polyaxon/polyaxon-cli", "imageTag": "latest"}
         config = DeploymentConfig.from_dict({"cleanHooks": clean_hooks})
         assert config.clean_hooks.image == "polyaxon/polyaxon-cli"
-        with self.assertRaisesRegex(ValidationError, "keys that are not required"):
-            DeploymentConfig.from_dict(
-                {
-                    "deploymentChart": "agent",
-                    "agent": {"enabled": True},
-                    "cleanHooks": clean_hooks,
-                }
-            )
+
+        config = DeploymentConfig.from_dict(
+            {
+                "deploymentChart": "agent",
+                "agent": {"enabled": True},
+                "cleanHooks": clean_hooks,
+            }
+        )
+        assert config.clean_hooks.image == "polyaxon/polyaxon-cli"
+        assert config.clean_hooks.image_tag == "latest"
