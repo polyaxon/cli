@@ -1,2 +1,2 @@
-traceml==1.5.*
-hypertune==1.4.*
+traceml==1.6.*
+hypertune==1.5.*
