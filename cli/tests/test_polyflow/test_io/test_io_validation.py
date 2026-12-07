@@ -1,3 +1,4 @@
+import datetime
 import pytest
 import sys
 
@@ -774,6 +775,14 @@ class TestV1IOTypeExpressions(BaseTestCase):
         ):
             with self.subTest(alias=alias):
                 assert ConfigParser.resolve_type(alias) is cls
+
+    def test_datetime_type_keeps_the_time(self):
+        config = V1IO(name="input1", type="datetime")
+        expected = datetime.datetime(2026, 1, 1, 13, 45)
+        assert config.validate_value("2026-01-01T13:45:00") == expected
+        assert config.validate_value(expected) == expected
+        value = config.validate_value("2026-01-01T00:00:00")
+        assert type(value) is datetime.datetime
 
     def test_malformed_type_expressions(self):
         for type_, kwargs, value in (
