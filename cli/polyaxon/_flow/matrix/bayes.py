@@ -358,6 +358,62 @@ class V1Bayes(BaseSearchConfig):
 
     This is an example of using bayesian search for hyperparameter tuning:
 
+    <LangTabs items={["Short Polyaxonfile", "Full Polyaxonfile"]}>
+
+    <Tab>
+
+    ```yaml
+    >>> matrix:
+    >>>   kind: bayes
+    >>>   concurrency: 5
+    >>>   maxIterations: 15
+    >>>   numInitialRuns: 30
+    >>>   metric:
+    >>>     name: loss
+    >>>     optimization: minimize
+    >>>   utilityFunction:
+    >>>     acquisitionFunction: ucb
+    >>>     kappa: 1.2
+    >>>     gaussianProcess:
+    >>>       kernel: matern
+    >>>       lengthScale: 1.0
+    >>>       nu: 1.9
+    >>>       numRestartsOptimizer: 0
+    >>>   params:
+    >>>     lr:
+    >>>       kind: uniform
+    >>>       value: [0, 0.9]
+    >>>     dropout:
+    >>>       kind: choice
+    >>>       value: [0.25, 0.3]
+    >>>     activation:
+    >>>       kind: choice
+    >>>       value: [relu, sigmoid]
+    >>> inputs:
+    >>>   - name: batch_size
+    >>>     type: int
+    >>>     value: 128
+    >>>   - name: lr
+    >>>     type: float
+    >>>   - name: dropout
+    >>>     type: float
+    >>>   - name: activation
+    >>>     type: str
+    >>> container:
+    >>>   image: image:latest
+    >>>   command: [python3, train.py]
+    >>>   args: [
+    >>>       "--batch-size={{ batch_size }}",
+    >>>       "--lr={{ lr }}",
+    >>>       "--dropout={{ dropout }}",
+    >>>       "--activation={{ activation }}"
+    >>>   ]
+    ```
+
+    </Tab>
+
+    <Tab>
+
     ```yaml
     >>> matrix:
     >>>   kind: bayes
@@ -409,6 +465,10 @@ class V1Bayes(BaseSearchConfig):
     >>>           "--activation={{ activation }}"
     >>>       ]
     ```
+
+    </Tab>
+
+    </LangTabs>
     """
 
     _IDENTIFIER = V1MatrixKind.BAYES

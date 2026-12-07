@@ -43,7 +43,7 @@ class V1ArtifactsType(BaseTypeConfig):
     >>>   some-file-names: {value: {files: ["file1", "/path/to/file2"]}}
     >>>   custom-file-paths: {value: {files: [["file1", "to/this/path/file1"], "/path/to/file2"]}}
     >>>   tensorboard-log-dir: {value: {dirs: ["/tensorboard-logs"]}, connection: "foo", toInit: True}
-    >>>   dataset1: {value: {value: {dirs: ["/"]}, connection: "s3-dataset", toInit: True}
+    >>>   dataset1: {value: {dirs: ["/"]}, connection: "s3-dataset", toInit: True}
     ```
 
     The first param will be just a list of files definition that
@@ -57,6 +57,31 @@ class V1ArtifactsType(BaseTypeConfig):
     It will load all data in that S3 bucket before starting the experiment.
 
     ### Usage in initializers
+
+    <LangTabs items={["Short Polyaxonfile", "Full Polyaxonfile"]}>
+
+    <Tab>
+
+    ```yaml
+    >>> init:
+    >>> - artifacts:
+    >>>     files: ["file1", "/path/to/file2"]
+    >>> - artifacts:
+    >>>     files: [["file1", "to/this/path/file1"], "/path/to/file2"]
+    >>> - artifacts:
+    >>>     dirs: ["/tensorboard-logs"]
+    >>>   connection: foo
+    >>> - artifacts:
+    >>>     dirs: ["/"]
+    >>>   connection: s3-dataset
+    >>>
+    >>> container:
+    >>>   ...
+    ```
+
+    </Tab>
+
+    <Tab>
 
     ```yaml
     >>> version:  1.1
@@ -73,11 +98,15 @@ class V1ArtifactsType(BaseTypeConfig):
     >>>     connection: foo
     >>>   - artifacts:
     >>>       dirs: ["/"]
-    >>>     connection: s3-datase
+    >>>     connection: s3-dataset
     >>>
     >>>   container:
     >>>     ...
     ```
+
+    </Tab>
+
+    </LangTabs>
 
     ### Python usage
 

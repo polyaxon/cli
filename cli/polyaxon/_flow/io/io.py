@@ -819,6 +819,47 @@ class V1IO(BaseSchemaModel):
 
     ## Example
 
+    <LangTabs items={["Short Polyaxonfile", "Full Polyaxonfile"]}>
+
+    <Tab>
+
+    ```yaml
+    >>> inputs:
+    >>>   - name: batch_size
+    >>>     description: batch size
+    >>>     value: 128
+    >>>     type: int
+    >>>   - name: num_steps
+    >>>     value: 500
+    >>>     type: int
+    >>>   - name: learning_rate
+    >>>     value: 0.001
+    >>>     type: float
+    >>>   - name: dropout
+    >>>     value: 0.25
+    >>>     type: float
+    >>>   - name: num_epochs
+    >>>     value: 1
+    >>>     type: int
+    >>>   - name: activation
+    >>>     value: relu
+    >>>     type: str
+    >>> container:
+    >>>   image: foo:bar
+    >>>   command: [python3, model.py]
+    >>>   args: [
+    >>>       "--batch_size={{ batch_size }}",
+    >>>       "--num_steps={{ num_steps }}",
+    >>>       "--learning_rate={{ learning_rate }}",
+    >>>       "--dropout={{ dropout }}",
+    >>>       "--num_epochs={{ num_epochs }}",
+    >>>       "--activation={{ activation }}"
+    >>>   ]
+    ```
+
+    </Tab>
+
+    <Tab>
 
     ```yaml
     >>> version: 1.1
@@ -831,38 +872,42 @@ class V1IO(BaseSchemaModel):
     >>>     type: int
     >>>   - name: num_steps
     >>>     isOptional: true
-    >>>     default: 500
+    >>>     value: 500
     >>>     type: int
     >>>   - name: learning_rate
     >>>     isOptional: true
-    >>>     default: 0.001
+    >>>     value: 0.001
     >>>     type: float
     >>>   - name: dropout
     >>>     isOptional: true
-    >>>     default: 0.25
+    >>>     value: 0.25
     >>>     type: float
     >>>   - name: num_epochs
     >>>     isOptional: true
-    >>>     default: 1
+    >>>     value: 1
     >>>     type: int
     >>>   - name: activation
     >>>     isOptional: true
-    >>>     default: relu
+    >>>     value: relu
     >>>     type: str
     >>> run:
     >>>   kind: job
-    >>>   image: foo:bar
     >>>   container:
+    >>>     image: foo:bar
     >>>     command: [python3, model.py]
     >>>     args: [
     >>>         "--batch_size={{ batch_size }}",
     >>>         "--num_steps={{ num_steps }}",
     >>>         "--learning_rate={{ learning_rate }}",
-    >>>         "--dropout={{ dropout }",
+    >>>         "--dropout={{ dropout }}",
     >>>         "--num_epochs={{ num_epochs }}",
     >>>         "--activation={{ activation }}"
     >>>     ]
     ```
+
+    </Tab>
+
+    </LangTabs>
 
     ### Running a typed component using the CLI
 

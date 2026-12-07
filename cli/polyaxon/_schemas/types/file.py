@@ -56,8 +56,31 @@ class V1FileType(BaseTypeConfig):
 
     ### Usage in initializers
 
+    <LangTabs items={["Short Polyaxonfile", "Full Polyaxonfile"]}>
+
+    <Tab>
+
     ```yaml
-     ```yaml
+    >>> init:
+    >>> - file:
+    >>>     filename: script.sh
+    >>>     chmod: +x
+    >>>     content: |
+    >>>       #!/usr/bin/env bash
+    >>>
+    >>>       echo 'This is a test.' | wc -w
+    >>> - file:
+    >>>     filename: script.py
+    >>>     content: |
+    >>>       print("hello world")
+    >>>   ...
+    ```
+
+    </Tab>
+
+    <Tab>
+
+    ```yaml
     >>> version:  1.1
     >>> kind: component
     >>> run:
@@ -76,6 +99,10 @@ class V1FileType(BaseTypeConfig):
     >>>         print("hello world")
     >>>     ...
     ```
+
+    </Tab>
+
+    </LangTabs>
 
     ### Python usage
 

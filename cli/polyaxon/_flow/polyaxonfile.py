@@ -1897,7 +1897,7 @@ class V1Operation(V1Polyaxonfile):
     >>>      kind: job
     >>>      container:
     >>>        image: foo:latest
-    >>>        command: train --lr=0.01
+    >>>        command: [train, --lr=0.01]
     ...
     ```
 

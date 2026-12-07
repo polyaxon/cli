@@ -354,6 +354,27 @@ class V1Param(BaseSchemaModel, ctx_refs.RefMixin, ParamValueMixin):
     IO alongside extra params. Required values, defaults, types, and constraints on
     declared IO still apply.
 
+    <LangTabs items={["Short Polyaxonfile", "Full Polyaxonfile"]}>
+
+    <Tab>
+
+    ```yaml
+    >>> params:
+    >>>   count: 3
+    >>>   message: hello
+    >>> inputs:
+    >>>   - name: count
+    >>>     type: int
+    >>> container:
+    >>>   image: busybox:1.36
+    >>>   command: [sh, '-c']
+    >>>   args: ['echo "count={{ count }} message={{ message }}"']
+    ```
+
+    </Tab>
+
+    <Tab>
+
     ```yaml
     >>> version: 1.1
     >>> kind: operation
@@ -371,6 +392,10 @@ class V1Param(BaseSchemaModel, ctx_refs.RefMixin, ParamValueMixin):
     >>>       command: [sh, '-c']
     >>>       args: ['echo "count={{ count }} message={{ message }}"']
     ```
+
+    </Tab>
+
+    </LangTabs>
 
     This operation prints `count=3 message=hello`. The compiled operation keeps
     `count` in `inputs` and `message` in `contexts`; it does not create an input
@@ -444,45 +469,49 @@ class V1Param(BaseSchemaModel, ctx_refs.RefMixin, ParamValueMixin):
     ```yaml
     >>> params:
     >>>   current_project:
-    >>>     value: {{globals.project_name}}
+    >>>     value: "{{ globals.project_name }}"
     >>>   current_run:
-    >>>     value: {{globals.uuid}}
+    >>>     value: "{{ globals.uuid }}"
     >>>   fully_resolved_artifacts_path:
-    >>>     value: {{globals.run_artifacts_path}}
+    >>>     value: "{{ globals.run_artifacts_path }}"
     >>>   fully_resolved_artifacts_outputs_path:
-    >>>     value: {{globals.run_outputs_path}}
+    >>>     value: "{{ globals.run_outputs_path }}"
     ```
 
     Resolving values from the IO (inputs/outputs) of the reference:
 
     ```yaml
+    >>> params:
     >>>   specific_input:
-    >>>     value: {{inputs.input_name}}
+    >>>     ref: ...  # ops.<name>, runs.<uuid> or dag
+    >>>     value: "{{ inputs.input_name }}"
     >>>   specific_outputs:
-    >>>     value: {{outputs.output_name}}
+    >>>     ref: ...
+    >>>     value: "{{ outputs.output_name }}"
     >>>   all_inputs_dict:
-    >>>     value: {{inputs}}
+    >>>     ref: ...
+    >>>     value: "{{ inputs }}"
     >>>   all_outputs_dict:
-    >>>     value: {{outputs}}
-    >>>   specific_input:
-    >>>     value: {{inputs.input_name}}
-    >>>   specific_outputs:
-    >>>     value: {{outputs.output_name}}
+    >>>     ref: ...
+    >>>     value: "{{ outputs }}"
     ```
 
     Resolving paths from the artifacts and lineages of the reference:
 
     ```yaml
+    >>> params:
     >>>   run_artifacts_subpath_without_context:
-    >>>     value: {{artifacts}}
+    >>>     ref: ...  # ops.<name>, runs.<uuid> or dag
+    >>>     value: "{{ artifacts }}"
     >>>   run_artifacts_outputs_subpath_without_context:
-    >>>     value: {{artifacts.outputs}}
+    >>>     ref: ...
+    >>>     value: "{{ artifacts.outputs }}"
     >>>   run_path_of_lineage:
-    >>>     value: {{artifacts.lineage_name}}
+    >>>     ref: ...
+    >>>     value: "{{ artifacts.lineage_name }}"
     >>>   run_tensorboard_path_from_lineage:
-    >>>     value: {{artifacts.tensorboard}}
-    >>>   run_tensorboard_path_from_lineage:
-    >>>     value: {{artifacts.tensorboard}}
+    >>>     ref: ...
+    >>>     value: "{{ artifacts.tensorboard }}"
     ```
 
     Resolving artifacts manually from the reference based on the

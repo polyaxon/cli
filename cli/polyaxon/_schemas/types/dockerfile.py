@@ -60,8 +60,24 @@ class V1DockerfileType(BaseTypeConfig):
 
     ### Usage in initializers
 
+    <LangTabs items={["Short Polyaxonfile", "Full Polyaxonfile"]}>
+
+    <Tab>
+
     ```yaml
-     ```yaml
+    >>> init:
+    >>> - dockerfile:
+    >>>     image: test
+    >>>     run: ["pip install package1"]
+    >>>     env: {'KEY1': 'en_US.UTF-8', 'KEY2':2}
+    >>>   ...
+    ```
+
+    </Tab>
+
+    <Tab>
+
+    ```yaml
     >>> version:  1.1
     >>> kind: component
     >>> run:
@@ -73,6 +89,10 @@ class V1DockerfileType(BaseTypeConfig):
     >>>       env: {'KEY1': 'en_US.UTF-8', 'KEY2':2}
     >>>     ...
     ```
+
+    </Tab>
+
+    </LangTabs>
 
     ### Python usage
 

@@ -51,8 +51,26 @@ class V1TensorboardType(BaseTypeConfig):
 
     ### Usage in initializers
 
+    <LangTabs items={["Short Polyaxonfile", "Full Polyaxonfile"]}>
+
+    <Tab>
+
     ```yaml
-     ```yaml
+    >>> service: {}
+    >>> init:
+    >>> - tensorboard:
+    >>>     uuids: "{{uuids}}"
+    >>>     port: "{{globals.ports[0]}}"
+    >>>     pathPrefix: "{{globals.base_url}}"
+    >>>     useNames: true
+    >>>     plugins: "tensorboard-plugin-profile"
+    ```
+
+    </Tab>
+
+    <Tab>
+
+    ```yaml
     >>> version:  1.1
     >>> kind: component
     >>> run:
@@ -65,6 +83,10 @@ class V1TensorboardType(BaseTypeConfig):
     >>>       useNames: true
     >>>       plugins: "tensorboard-plugin-profile"
     ```
+
+    </Tab>
+
+    </LangTabs>
 
     ### Python usage
 

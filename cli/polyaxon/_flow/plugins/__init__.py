@@ -231,18 +231,33 @@ class V1Plugins(BaseSchemaModel):
 
     Sometimes you might want to access the artifacts path in your polyaxonfile,
     Polyaxon expose a [context](/docs/references/polyaxonfile/context/overview/) that get resolved during
-    the compilation time, you can just use
-    `{{run_artifacts_path}}` global variable and it will be resolved automatically.
+    the compilation time, you can just use `{{ globals.run_artifacts_path }}`
+    global variable and it will be resolved automatically.
 
     Example:
+
+    <LangTabs items={["Short Polyaxonfile", "Full Polyaxonfile"]}>
+
+    <Tab>
+
+    ```yaml
+    >>> cmd: cp /some/know/path/file "{{ globals.run_artifacts_path }}/file"
+    ```
+
+    </Tab>
+
+    <Tab>
 
     ```yaml
     >>> run:
     >>>   kind: job
     >>>   container:
-    >>>     command: "cp /some/know/path/file {{run_artifacts_path}}/file"
-
+    >>>     command: [cp, /some/know/path/file, "{{ globals.run_artifacts_path }}/file"]
     ```
+
+    </Tab>
+
+    </LangTabs>
 
     For more information about the context, please check [context](/docs/references/polyaxonfile/context/overview/)
 

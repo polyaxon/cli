@@ -50,6 +50,26 @@ class V1GitType(BaseTypeConfig):
 
     ### Usage in initializers
 
+    <LangTabs items={["Short Polyaxonfile", "Full Polyaxonfile"]}>
+
+    <Tab>
+
+    ```yaml
+    >>> init:
+    >>> - git: {"url": "https://github.com/tensorflow/models"}
+    >>> - git:
+    >>>     revision: branchA
+    >>>   connection: my-git-connection
+    >>> - git:
+    >>>     flags: ["--recursive", "-c http.sslVerify=false"]
+    >>>   connection: my-git-connection
+    >>> ...
+    ```
+
+    </Tab>
+
+    <Tab>
+
     ```yaml
     >>> version:  1.1
     >>> kind: component
@@ -65,6 +85,10 @@ class V1GitType(BaseTypeConfig):
     >>>     connection: my-git-connection
     >>>   ...
     ```
+
+    </Tab>
+
+    </LangTabs>
 
     ### Python usage
 
