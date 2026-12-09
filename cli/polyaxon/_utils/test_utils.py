@@ -6,6 +6,7 @@ from unittest import TestCase, mock
 from clipped.utils.json import orjson_dumps
 from clipped.utils.paths import delete_path
 from polyaxon import _dist, settings
+from polyaxon._config.manager import ConfigManager
 from polyaxon._connections import V1Connection, V1ConnectionKind, V1HostPathConnection
 from polyaxon._contexts import paths as ctx_paths
 from polyaxon._schemas.agent import AgentConfig
@@ -14,6 +15,13 @@ from polyaxon._schemas.cli import CliConfig
 from polyaxon._schemas.client import ClientConfig
 from polyaxon._schemas.installation import V1Installation
 from polyaxon.settings import set_agent_config
+
+
+# Tests write configs to a temp folder: `patch_settings` deletes this path, which is
+# the user's `~/.polyaxon` otherwise.
+ctx_paths.CONTEXT_USER_POLYAXON_PATH = ConfigManager._PROJECT_PATH = os.path.join(
+    tempfile.mkdtemp(), ".polyaxon"
+)
 
 
 def assert_equal_feature_processors(fp1, fp2):
