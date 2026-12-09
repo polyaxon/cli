@@ -472,6 +472,41 @@ class TestAsyncRunClient(BaseTestCase, IsolatedAsyncioTestCase):
         assert client.status == V1Statuses.SUCCEEDED
         assert sdk_client.runs_v1.get_run_statuses.call_count == 2
 
+    async def test_watch_statuses_retries_5xx(self):
+        sdk_client = AsyncPolyaxonClientMock()
+        # A 502 before the first status, then a 503 after it.
+        sdk_client.runs_v1.get_run_statuses = AsyncMock(
+            side_effect=[
+                ApiException(status=502),
+                mock.Mock(status=V1Statuses.RUNNING, status_conditions=[]),
+                ApiException(status=503),
+                mock.Mock(status=V1Statuses.SUCCEEDED, status_conditions=[]),
+            ]
+        )
+        client = self.make_client(sdk_client)
+
+        with mock.patch(
+            "polyaxon._client.run.asyncio.sleep", new_callable=AsyncMock
+        ) as sleep:
+            statuses = [status async for status, _ in client.watch_statuses()]
+
+        assert statuses == [V1Statuses.RUNNING, V1Statuses.SUCCEEDED]
+        assert sleep.call_count == 4
+
+    async def test_wait_for_condition_raises_other_errors(self):
+        sdk_client = AsyncPolyaxonClientMock()
+        sdk_client.runs_v1.get_run_statuses = AsyncMock(
+            side_effect=ApiException(status=404)
+        )
+        client = self.make_client(sdk_client)
+
+        with mock.patch(
+            "polyaxon._client.run.asyncio.sleep", new_callable=AsyncMock
+        ) as sleep:
+            with pytest.raises(PolyaxonClientException):
+                await client.wait_for_condition()
+        sleep.assert_not_called()
+
     async def test_get_logs_awaits_refresh_and_api(self):
         sdk_client = AsyncPolyaxonClientMock()
         response = mock.Mock()

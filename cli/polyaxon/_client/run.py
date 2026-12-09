@@ -1240,8 +1240,10 @@ class RunClient(ClientMixin):
             return last_status in statuses
         return LifeCycle.is_done(last_status)
 
-    def _is_retryable_status_error(self, error: ApiException) -> bool:
-        return error.status in {500, 502, 503, 504}
+    def _is_retryable_status_error(self, error: PolyaxonClientException) -> bool:
+        # `get_statuses` wraps the API error.
+        cause = error.__cause__
+        return isinstance(cause, ApiException) and cause.status in {500, 502, 503, 504}
 
     def _wait_for_condition(self, statuses: Optional[List[str]] = None):
         statuses = to_list(statuses, check_none=True)
@@ -1252,9 +1254,10 @@ class RunClient(ClientMixin):
             try:
                 last_status, _conditions = self.get_statuses(last_status)
                 yield last_status, _conditions
-            except ApiException as e:
+            except PolyaxonClientException as e:
                 if self._is_retryable_status_error(e):
-                    yield last_status, []
+                    # Before the first status there's none to yield; wait, then retry.
+                    time.sleep(settings.CLIENT_CONFIG.watch_interval)
                 else:
                     raise e
 
@@ -3741,9 +3744,9 @@ class AsyncRunClient(RunClient):
             try:
                 last_status, conditions = await self.get_statuses(last_status)
                 yield last_status, conditions
-            except ApiException as e:
+            except PolyaxonClientException as e:
                 if self._is_retryable_status_error(e):
-                    yield last_status, []
+                    await asyncio.sleep(settings.CLIENT_CONFIG.watch_interval)
                 else:
                     raise e
 
