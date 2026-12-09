@@ -15,3 +15,4 @@ class V1OperationBody(BaseAllowSchemaModel):
     description: Optional[StrictStr] = None
     tags: Optional[List[StrictStr]] = None
     meta_info: Optional[Dict[str, Any]] = None
+    pipeline: Optional[StrictStr] = None
