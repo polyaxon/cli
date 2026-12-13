@@ -20,8 +20,18 @@ class ClientConfigManager(ConfigManager):
 
         config = cls._CONFIG_READER.read_configs(
             [
-                ConfigSpec(tmp_path, config_type=".json", check_if_exists=False),
-                ConfigSpec(glob_path, config_type=".json", check_if_exists=False),
+                ConfigSpec(
+                    tmp_path,
+                    config_type=".json",
+                    check_if_exists=False,
+                    allow_files=True,
+                ),
+                ConfigSpec(
+                    glob_path,
+                    config_type=".json",
+                    check_if_exists=False,
+                    allow_files=True,
+                ),
                 os.environ,
             ]
         )

@@ -2,7 +2,12 @@ import os
 from requests import HTTPError
 
 from clipped.config.spec import ConfigSpec as _ConfigSpec
-from polyaxon._env_vars.keys import ENV_KEYS_PUBLIC_REGISTRY, ENV_KEYS_USE_GIT_REGISTRY
+from clipped.utils.bools import to_bool
+from polyaxon._env_vars.keys import (
+    ENV_KEYS_CONFIG_ALLOW_FILES,
+    ENV_KEYS_PUBLIC_REGISTRY,
+    ENV_KEYS_USE_GIT_REGISTRY,
+)
 from polyaxon.exceptions import (
     ApiException,
     PolyaxonClientException,
@@ -12,6 +17,7 @@ from polyaxon.exceptions import (
 
 class ConfigSpec(_ConfigSpec):
     _SCHEMA_EXCEPTION = PolyaxonSchemaError
+    _ALLOW_FILES = to_bool(os.environ.get(ENV_KEYS_CONFIG_ALLOW_FILES, True))
 
     @classmethod
     def get_public_registry(cls):

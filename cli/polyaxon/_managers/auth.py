@@ -21,13 +21,24 @@ class AuthConfigManager(ConfigManager):
 
         auth_config = cls._CONFIG_READER.read_configs(
             [
-                ConfigSpec(tmp_path, config_type=".json", check_if_exists=False),
-                ConfigSpec(user_path, config_type=".json", check_if_exists=False),
+                ConfigSpec(
+                    tmp_path,
+                    config_type=".json",
+                    check_if_exists=False,
+                    allow_files=True,
+                ),
+                ConfigSpec(
+                    user_path,
+                    config_type=".json",
+                    check_if_exists=False,
+                    allow_files=True,
+                ),
                 os.environ,
                 ConfigSpec(
                     ctx_paths.CONTEXT_MOUNT_AUTH,
                     config_type=".json",
                     check_if_exists=False,
+                    allow_files=True,
                 ),
                 {"dummy": "dummy"},
             ]

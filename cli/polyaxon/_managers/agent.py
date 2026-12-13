@@ -31,8 +31,12 @@ class AgentConfigManager(ConfigManager):
         glob_path = cls.get_global_config_path()
 
         config_paths = [
-            ConfigSpec(tmp_path, config_type=".yaml", check_if_exists=False),
-            ConfigSpec(glob_path, config_type=".yaml", check_if_exists=False),
+            ConfigSpec(
+                tmp_path, config_type=".yaml", check_if_exists=False, allow_files=True
+            ),
+            ConfigSpec(
+                glob_path, config_type=".yaml", check_if_exists=False, allow_files=True
+            ),
             os.environ,
             {"dummy": "dummy"},
         ]
