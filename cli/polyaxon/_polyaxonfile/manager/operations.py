@@ -160,6 +160,9 @@ def get_op_specification(
         # Like file patches, a matrix of another kind replaces the file's matrix.
         if file_matrix and flag_kind and file_matrix.get("kind") != flag_kind:
             del data["matrix"]
+        # A `-P` value renders, even over the file's verbatim param
+        for name in flags.get("params") or {}:
+            ((data.get("params") or {}).get(name) or {}).pop("verbatim", None)
         config = get_specification(data=[data, flags])
     # Turn git_init to a pre_merge preset
     if git_init:

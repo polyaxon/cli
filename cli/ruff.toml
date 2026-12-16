@@ -21,6 +21,7 @@ section-order = ["future", "standard-library", "third-party", "first-party", "lo
 "polyaxon/client.py" = ["E402", "F401", "F403", "F405", "I"]
 "polyaxon/docker.py" = ["E402", "F401", "F403", "F405", "I"]
 "polyaxon/fs.py" = ["E402", "F401", "F403", "F405", "I"]
+"polyaxon/functions.py" = ["E402", "F401", "F403", "F405", "I"]
 "polyaxon/k8s.py" = ["E402", "F401", "F403", "F405", "I"]
 "polyaxon/polyaxonfile.py" = ["E402", "F401", "F403", "F405", "I"]
 "polyaxon/tracking/run.py" = ["E402", "F401", "F403", "F405", "I"]

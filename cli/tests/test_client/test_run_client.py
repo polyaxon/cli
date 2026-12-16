@@ -343,6 +343,8 @@ class TestRunClient(BaseTestCase):
                         name="shared",
                         tags=["native"],
                         meta_info={"source": "python"},
+                        pipeline=self.run_uuid,
+                        upstream="caller1",
                     )
 
                     create_run.assert_called_once()
@@ -368,6 +370,8 @@ class TestRunClient(BaseTestCase):
                     assert payload["name"] == "shared"
                     assert payload["tags"] == ["native"]
                     assert payload["meta_info"] == {"source": "python"}
+                    assert payload["pipeline"] == self.run_uuid
+                    assert payload["upstream"] == "caller1"
 
     @mock.patch("polyaxon._sdk.api.runs_v1_api.RunsV1Api.create_run")
     def test_create_preserves_explicit_nulls_in_nested_content(self, create_run):

@@ -1,0 +1,193 @@
+import importlib
+import importlib.util
+import inspect
+import json
+import os
+import sys
+from typing import Any, Callable, Dict, Optional
+
+from polyaxon import settings
+from polyaxon._client.run import RunClient
+from polyaxon._env_vars.getters.run import get_run_info
+from polyaxon._flow.io.io import V1IO
+from polyaxon._functions.exceptions import SerializationError
+from polyaxon._functions.op import SCRIPT_MODULE, Op
+from polyaxon._functions.operation import worker_import
+from polyaxon._functions.pipeline import set_pipeline_settings
+from polyaxon._functions.types import RESULT, check_json, check_size
+from polyaxon.exceptions import (
+    ApiException,
+    PolyaxonContainerException,
+    PolyaxonSchemaError,
+    PolyaxonValidationError,
+)
+from traceml import tracking
+
+
+AUTH_ERROR = (
+    "The worker needs the run's auth context to read its inputs; remove "
+    "`plugins.auth: false`."
+)
+
+
+TERMINATION_LOG = "/dev/termination-log"
+TERMINATION_LIMIT = 1024
+
+
+def write_termination_message(error: BaseException):
+    """Best effort: Kubernetes copies this file into the container's terminated
+    state, and the operator appends it to the run's failure status."""
+    if not os.path.exists(TERMINATION_LOG):
+        return
+    message = "{}: {}".format(type(error).__name__, error)
+    try:
+        with open(TERMINATION_LOG, "w") as f:
+            f.write(message[:TERMINATION_LIMIT])
+    except OSError:
+        pass
+
+
+def _add_to_path(path: str):
+    # First even when present: an image's `PYTHONPATH=/app:.` puts the working
+    # directory behind an older copy of the package in `/app`.
+    if path in sys.path:
+        sys.path.remove(path)
+    sys.path.insert(0, path)
+
+
+def load_callable(ref: str) -> Callable:
+    """Imports `module:qualname` or `path/to/script.py:qualname` from the cwd."""
+    module_ref, _, qualname = ref.rpartition(":")
+    if not module_ref or not qualname:
+        raise PolyaxonContainerException(
+            "Invalid ref `{}`, expected `module:function`.".format(ref)
+        )
+    if module_ref.endswith(".py"):
+        path = os.path.abspath(module_ref)
+        _add_to_path(os.path.dirname(path))
+        spec = importlib.util.spec_from_file_location(SCRIPT_MODULE, path)
+        if spec is None or spec.loader is None:
+            raise PolyaxonContainerException("Can't load `{}`.".format(path))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[SCRIPT_MODULE] = module
+        spec.loader.exec_module(module)
+    else:
+        _add_to_path(os.getcwd())
+        module = importlib.import_module(module_ref)
+
+    target = getattr(module, qualname, None)
+    if not callable(target):
+        raise PolyaxonContainerException(
+            "`{}` isn't a function in `{}`.".format(qualname, module_ref)
+        )
+    return target
+
+
+def _is_asgi_app(value: Any) -> bool:
+    call = value if inspect.isfunction(value) else getattr(value, "__call__", None)
+    if not inspect.iscoroutinefunction(call):
+        return False
+    try:
+        return len(inspect.signature(call).parameters) == 3
+    except (TypeError, ValueError):
+        return False
+
+
+# The keys the check reads: an older image rejects keys a newer platform adds
+_RESULT_IO_KEYS = ("name", "type", "isOptional", "isList", "validation")
+
+
+def get_result_io(client: RunClient) -> Optional[V1IO]:
+    """The run's declared `result` output, from its compiled content.
+
+    Consumers read the submitted declaration, not the image's copy of the
+    function. A declaration the image can't read isn't checked.
+    """
+    try:
+        content = json.loads(client.run_data.content or "{}")
+        for io in content.get("outputs") or []:
+            if io.get("name") == RESULT:
+                return V1IO.read({k: io[k] for k in _RESULT_IO_KEYS if k in io})
+    except (ValueError, TypeError, AttributeError, PolyaxonSchemaError):
+        pass
+    return None
+
+
+def encode_result(value: Any, output: Optional[V1IO] = None) -> Any:
+    if _is_asgi_app(value):
+        raise SerializationError(
+            "The function returned an ASGI app; pass `ports=` to run it as a service."
+        )
+    try:
+        check_json(value, RESULT)
+        check_size(value, RESULT)
+    except ValueError as e:
+        raise SerializationError(str(e)) from e
+    if output:
+        # The IO check a consumer runs, without coercion: a valid value is
+        # published as returned
+        try:
+            output.validate_value(value, parse=False)
+        except PolyaxonValidationError:
+            expected = "`{}`".format(output.type)
+            if output.validation and output.validation.options:
+                expected += " in {}".format(output.validation.options)
+            # Types only: the value can hold secrets, and the error reaches the
+            # run's logs and status
+            raise SerializationError(
+                "`{}`: expected {}, got `{}`.".format(
+                    RESULT, expected, type(value).__name__
+                )
+            ) from None
+    return value
+
+
+def get_arguments(client: RunClient) -> Dict[str, Any]:
+    """The function's arguments: the run's inputs, read when `client` was created.
+
+    `.remote()` marks its values `verbatim`, so they arrive as sent; a CLI or YAML
+    run's values are rendered and typed as for any job.
+    """
+    return dict(client.run_data.inputs or {})
+
+
+def run_worker(ref: str):
+    """Runs the function with the run's inputs and publishes its result.
+
+    Errors propagate: `fn worker` prints the traceback to the run's logs and
+    writes `Type: message` to the termination log, which the run's status shows.
+    """
+    if settings.CLIENT_CONFIG.no_op or settings.CLIENT_CONFIG.is_offline:
+        raise PolyaxonContainerException(
+            "The worker can't publish a result in offline or NO_OP mode."
+        )
+    # From the pod's env: a `.polyaxon/` folder in the image would point
+    # `init()` at the run saved there.
+    owner, project, run_uuid = get_run_info()
+    try:
+        # A tracking run collects the pod's resources, and the function's
+        # `tracking.log_*` calls log to it without `init`
+        client = tracking.init(
+            owner=owner, project=project, run_uuid=run_uuid, refresh_data=True
+        )
+        arguments = get_arguments(client)
+    except ApiException as e:
+        if e.status in (401, 403):
+            raise PolyaxonContainerException(AUTH_ERROR) from e
+        raise
+
+    # The sidecar syncs the code folder to the store: no bytecode next to it,
+    # here or in processes the function starts (spawn, forkserver)
+    sys.dont_write_bytecode = True
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+    with worker_import(ref):
+        fn = load_callable(ref)
+    if isinstance(fn, Op):
+        # The pipeline its remote calls create takes its `pipeline=`
+        set_pipeline_settings(fn.pipeline)
+    names = inspect.signature(fn).parameters
+    output = get_result_io(client)
+    value = encode_result(
+        fn(**{k: v for k, v in arguments.items() if k in names}), output
+    )
+    client.log_outputs(async_req=False, **{RESULT: value})

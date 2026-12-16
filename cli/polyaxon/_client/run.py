@@ -482,6 +482,8 @@ class RunClient(ClientMixin):
         is_managed: Optional[bool] = None,
         pending: Optional[str] = None,
         meta_info: Optional[Dict] = None,
+        pipeline: Optional[str] = None,
+        upstream: Optional[str] = None,
         shortcuts: Optional[Dict] = None,
     ) -> V1OperationBody:
         from polyaxon._flow.polyaxonfile import V1Polyaxonfile
@@ -506,6 +508,8 @@ class RunClient(ClientMixin):
             managed_by=managed_by,
             pending=pending,
             meta_info=meta_info,
+            pipeline=pipeline,
+            upstream=upstream,
         )
 
     def _build_status_condition(
@@ -719,6 +723,8 @@ class RunClient(ClientMixin):
         is_managed: Optional[bool] = None,
         pending: Optional[str] = None,
         meta_info: Optional[Dict] = None,
+        pipeline: Optional[str] = None,
+        upstream: Optional[str] = None,
         *,
         image: Optional[str] = None,
         cmd: Optional[Union[str, List[str]]] = None,
@@ -759,6 +765,9 @@ class RunClient(ClientMixin):
             managed_by: ManagedBy, optional, service that manages the operation.
             pending: str, to specify if the run is pending approval (requires human validation) or pending upload.  # noqa
             meta_info: dict, meta info to create the run with.
+            pipeline: str, optional, uuid of the manual pipeline to create the run in.
+            upstream: str, optional, uuid of the run in `pipeline` that made the call,
+                 linked to the new run with a `call` edge.
             image: str, optional, shortcut for `container: {image: ...}`.
             cmd: str or List[str], optional, shortcut for `cmd`,
                  the lines run as one /bin/sh script with `set -e`.
@@ -795,6 +804,8 @@ class RunClient(ClientMixin):
             managed_by=managed_by,
             pending=pending,
             meta_info=meta_info,
+            pipeline=pipeline,
+            upstream=upstream,
             shortcuts=get_shortcuts(
                 image=image,
                 cmd=cmd,
@@ -3625,6 +3636,8 @@ class AsyncRunClient(RunClient):
         is_managed: Optional[bool] = None,
         pending: Optional[str] = None,
         meta_info: Optional[Dict] = None,
+        pipeline: Optional[str] = None,
+        upstream: Optional[str] = None,
         *,
         image: Optional[str] = None,
         cmd: Optional[Union[str, List[str]]] = None,
@@ -3654,6 +3667,8 @@ class AsyncRunClient(RunClient):
             managed_by=managed_by,
             pending=pending,
             meta_info=meta_info,
+            pipeline=pipeline,
+            upstream=upstream,
             shortcuts=get_shortcuts(
                 image=image,
                 cmd=cmd,

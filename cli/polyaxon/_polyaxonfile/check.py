@@ -1,4 +1,5 @@
 from collections import OrderedDict
+from collections.abc import Mapping
 import os
 from typing import Dict, List, Optional, Union
 
@@ -10,6 +11,7 @@ from polyaxon._flow.init import V1Init
 from polyaxon._flow.matrix.matrix import V1Matrix
 from polyaxon._polyaxonfile.manager import get_op_specification
 from polyaxon._polyaxonfile.params import parse_hparams, parse_params
+from polyaxon._polyaxonfile.python import parse_python_ref, read_python_ref
 from polyaxon._polyaxonfile.references import (
     collect_references,
 )
@@ -18,9 +20,13 @@ from polyaxon._polyaxonfile.specs import get_specification
 from polyaxon.exceptions import PolyaxonfileError
 
 
+def _is_file(value) -> bool:
+    python_ref = parse_python_ref(value)
+    return os.path.isfile(python_ref[0] if python_ref else value)
+
+
 def check_polyaxonfile(
     polyaxonfile: Optional[str] = None,
-    python_module: Optional[str] = None,
     url: Optional[str] = None,
     hub: Optional[str] = None,
     params: Optional[Union[List[str], Dict]] = None,
@@ -45,23 +51,19 @@ def check_polyaxonfile(
     shortcuts: Optional[Dict] = None,
     sandbox: bool = False,
 ):
-    if sum([1 for i in [python_module, url, hub] if i]) > 1:
-        message = (
-            "You can only use one and only one option: hub, url, or a python module."
-        )
+    if url and hub:
+        message = "You can only use one and only one option: hub or url."
         if is_cli:
             Printer.error(message, sys_exit=True)
         else:
             raise PolyaxonfileError(message)
     # An inline container defines the run, so the default polyaxonfile is not read.
-    if not any([polyaxonfile, python_module, url, hub]) and "container" not in (
-        shortcuts or {}
-    ):
+    if not any([polyaxonfile, url, hub]) and "container" not in (shortcuts or {}):
         polyaxonfile = check_default_path(path=".")
-    if not any([polyaxonfile, python_module, url, hub, shortcuts, sandbox]):
+    if not any([polyaxonfile, url, hub, shortcuts, sandbox]):
         message = (
             "Something went wrong, `check_polyaxonfile` was called without a polyaxonfile, "
-            "a hub component reference, a url or a python module."
+            "a hub component reference or a url."
         )
         if is_cli:
             Printer.error(message, sys_exit=True)
@@ -103,10 +105,10 @@ def check_polyaxonfile(
 
     if (
         polyaxonfile
-        and not any([os.path.isfile(f) for f in polyaxonfile])
-        and not any([python_module, url, hub])
+        and not any([_is_file(f) for f in polyaxonfile])
+        and not any([url, hub])
     ):
-        message = "Please pass a valid polyaxonfile, a python module, a url, or a component name"
+        message = "Please pass a valid polyaxonfile, a url, or a component name"
         if is_cli:
             Printer.error(message, sys_exit=True)
         else:
@@ -117,24 +119,31 @@ def check_polyaxonfile(
 
     try:
         path_context = None
+        origin = None
 
-        if python_module:
-            path_context = python_module
-            plx_file = (
-                ConfigSpec.get_from(python_module, config_type=".py")
-                .read()
-                .to_dict(include_kind=True, exclude_none=False)
-            )
-        elif url:
+        if url:
+            origin = ("urlRef", url)
             plx_file = ConfigSpec.get_from(url, "url").read()
         elif hub:
+            origin = ("hubRef", hub)
             plx_file = ConfigSpec.get_from(hub, "hub").read()
         elif polyaxonfile:
             source = polyaxonfile.pop(0)
-            # Inline shortcuts have no path to resolve references from.
-            if isinstance(source, str):
-                path_context = source
-            plx_file = ConfigSpec.read_from(source)
+            python_ref = parse_python_ref(source)
+            if python_ref:
+                path_context = python_ref[0]
+                plx_file, name = read_python_ref(source)
+                origin = (
+                    "pathRef",
+                    "{}:{}".format(os.path.realpath(path_context), name),
+                )
+                if not isinstance(plx_file, Mapping):
+                    plx_file = plx_file.to_dict(include_kind=True, exclude_none=False)
+            else:
+                # Inline shortcuts have no path to resolve references from.
+                if isinstance(source, str):
+                    path_context = source
+                plx_file = ConfigSpec.read_from(source)
         else:
             # A sandbox without a source starts from an empty operation.
             plx_file = {}
@@ -145,7 +154,7 @@ def check_polyaxonfile(
                 "for compatibility but ignored by validation."
             )
         plx_file = get_specification(data=plx_file)
-        plx_file = collect_references(plx_file, path_context)
+        plx_file = collect_references(plx_file, path_context, origin)
 
         if to_op or hub:
             plx_file = get_op_specification(

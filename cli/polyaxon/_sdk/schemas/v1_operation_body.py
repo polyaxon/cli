@@ -16,3 +16,4 @@ class V1OperationBody(BaseAllowSchemaModel):
     tags: Optional[List[StrictStr]] = None
     meta_info: Optional[Dict[str, Any]] = None
     pipeline: Optional[StrictStr] = None
+    upstream: Optional[StrictStr] = None

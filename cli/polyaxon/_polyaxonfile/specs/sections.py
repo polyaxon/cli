@@ -51,6 +51,7 @@ class Sections:
     URL_REF = "urlRef"
     COMPONENT = "component"
     MOUNT = "mount"
+    SYMLINK_MODE = "symlinkMode"
 
     SECTIONS = (
         VERSION,
@@ -104,6 +105,7 @@ class Sections:
         VOLUMES,
         RUN_PATCH,
         MOUNT,
+        SYMLINK_MODE,
     )
 
     PARSING_SECTIONS = (

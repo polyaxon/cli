@@ -99,6 +99,9 @@ class BaseResolver:
     def param_spec(self):
         return self._param_spec
 
+    def resolve_pipeline(self):
+        pass
+
     def resolve_edges(self):
         pass
 
@@ -278,6 +281,7 @@ class BaseResolver:
         )
 
     def resolve(self) -> V1CompiledOperation:
+        self.resolve_pipeline()
         self.resolve_edges()
         self.resolve_globals_contexts()
         self.resolve_params()

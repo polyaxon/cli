@@ -229,10 +229,16 @@ class PolyaxonfileParser:
     ):
         # Arg format should not be converted
         arg_format = expression.pop("argFormat", None)
+        # A verbatim value is passed as written: no templates, no literal_eval
+        verbatim = expression.get("verbatim") and "value" in expression
+        if verbatim:
+            io_value = expression.pop("value")
         cls._mark_text_io(expression)
         value = cls.parse_expression(expression, params, check_operators)
         if arg_format:
             value["argFormat"] = arg_format
+        if verbatim:
+            value["value"] = io_value
         return value
 
     @staticmethod

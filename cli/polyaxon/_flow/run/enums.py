@@ -56,6 +56,7 @@ class V1RunEdgeKind(str, PEnum):
     TB = "tb"
     BUILD = "build"
     MANUAL = "manual"
+    CALL = "call"
 
 
 class V1RunPending(str, PEnum):

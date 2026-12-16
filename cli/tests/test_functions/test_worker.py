@@ -1,0 +1,413 @@
+import json
+import os
+import pytest
+import shutil
+import sys
+import tempfile
+import textwrap
+from unittest import mock
+
+from click.testing import CliRunner
+
+from polyaxon import settings
+from polyaxon._cli.services.fn import fn
+from polyaxon._functions import pipeline
+from polyaxon._functions.exceptions import DefinitionError, SerializationError
+from polyaxon._functions.types import INLINE_LIMIT
+from polyaxon._functions.worker import (
+    AUTH_ERROR,
+    SCRIPT_MODULE,
+    TERMINATION_LIMIT,
+    encode_result,
+    load_callable,
+    run_worker,
+    write_termination_message,
+)
+from polyaxon._utils.test_utils import BaseTestCase
+from polyaxon.exceptions import ApiException, PolyaxonContainerException
+
+
+JOBS = """
+from polyaxon.functions import op
+
+
+@op(image="img")
+def add(a: int, b: int = 1) -> int:
+    return a + b
+
+
+@op(image="img", pipeline={"queue": "agent/cpu", "concurrency": 2})
+def fan(x: int) -> int:
+    return x
+
+
+def echo(data, other=None):
+    return {"data": data, "other": other}
+
+
+def repeat(text: str, times: int) -> str:
+    return text * times
+
+
+def stale_hint() -> str:
+    return "bad"
+
+
+def numeric_string() -> int:
+    return "5"
+
+
+def secret() -> int:
+    return {"token": "s3cr3t"}
+
+
+def boom(x: int) -> int:
+    raise ValueError("bad input")
+
+
+def returns_app():
+    async def app(scope, receive, send):
+        pass
+
+    return app
+
+
+def returns_set():
+    return {1}
+
+
+not_a_function = 1
+"""
+
+TOPLEVEL = """
+from fnpkg.jobs import add
+
+add.remote(1)
+"""
+
+SCRIPT = """
+from polyaxon.functions import op
+
+
+@op(image="img")
+def double(x: int) -> int:
+    return 2 * x
+
+
+if __name__ == "__main__":
+    raise SystemExit("must not run in the worker")
+"""
+
+
+def _write_files(root, files):
+    for path, content in files:
+        path = os.path.join(root, path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(textwrap.dedent(content))
+
+
+class WorkspaceTestCase(BaseTestCase):
+    """Runs each test in a temporary cwd holding `fnpkg/` and `scripts/run.py`."""
+
+    def setUp(self):
+        super().setUp()
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory)
+        _write_files(
+            directory,
+            [
+                ("fnpkg/__init__.py", ""),
+                ("fnpkg/jobs.py", JOBS),
+                ("fnpkg/toplevel.py", TOPLEVEL),
+                ("scripts/run.py", SCRIPT),
+            ],
+        )
+        cwd = os.getcwd()
+        os.chdir(directory)
+        self.addCleanup(os.chdir, cwd)
+        path_patcher = mock.patch.object(sys, "path", list(sys.path))
+        path_patcher.start()
+        self.addCleanup(path_patcher.stop)
+        self.addCleanup(self._forget_modules)
+
+    @staticmethod
+    def _forget_modules():
+        for name in list(sys.modules):
+            if name == SCRIPT_MODULE or name.split(".")[0] == "fnpkg":
+                del sys.modules[name]
+
+
+@pytest.mark.functions_mark
+class TestLoadCallable(WorkspaceTestCase):
+    def setUp(self):
+        super().setUp()
+        # Without NO_OP, calling a loaded op is a run
+        patcher = mock.patch.object(settings.CLIENT_CONFIG, "no_op", True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_module_ref_returns_the_op(self):
+        target = load_callable("fnpkg.jobs:add")
+        assert target(2, 3) == 5
+        assert target.ref == "fnpkg.jobs:add"
+
+    def test_script_ref_skips_main_block(self):
+        target = load_callable("scripts/run.py:double")
+        assert target(4) == 8
+
+    def test_working_directory_shadows_an_older_copy(self):
+        # An image with `PYTHONPATH=/app:.`: the upload is on the path, behind `/app`.
+        image_app = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, image_app)
+        _write_files(
+            image_app,
+            [
+                ("fnpkg/__init__.py", ""),
+                ("fnpkg/jobs.py", "def add(a, b):\n    return 'old'\n"),
+            ],
+        )
+        sys.path[:0] = [image_app, os.getcwd()]
+        assert load_callable("fnpkg.jobs:add")(2, 3) == 5
+        assert sys.path.index(os.getcwd()) == 0
+
+    def test_invalid_refs(self):
+        for ref, message in [
+            ("fnpkg.jobs", "Invalid ref"),
+            (":add", "Invalid ref"),
+            ("fnpkg.jobs:missing", "isn't a function"),
+            ("fnpkg.jobs:not_a_function", "isn't a function"),
+        ]:
+            with pytest.raises(PolyaxonContainerException, match=message):
+                load_callable(ref)
+
+
+@pytest.mark.functions_mark
+class TestRunWorker(WorkspaceTestCase):
+    def setUp(self):
+        super().setUp()
+        # `run_worker` turns bytecode off for the process and its children
+        bytecode = mock.patch.object(sys, "dont_write_bytecode", False)
+        bytecode.start()
+        self.addCleanup(bytecode.stop)
+        environ = mock.patch.dict(os.environ)
+        environ.start()
+        self.addCleanup(environ.stop)
+        os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
+        # The worker runs in a pod: the function's call isn't a laptop run
+        managed = mock.patch.object(settings.CLIENT_CONFIG, "is_managed", True)
+        managed.start()
+        self.addCleanup(managed.stop)
+        patcher = mock.patch("polyaxon._functions.worker.tracking.init")
+        self.init = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.client = self.init.return_value
+        self.client.run_uuid = "uuid1"
+        self.client.run_data.inputs = {"a": 2, "b": 3, "x": 1, "ctx": "v"}
+        # No declared `result`: published unchecked
+        self.client.run_data.content = None
+        info = mock.patch(
+            "polyaxon._functions.worker.get_run_info",
+            return_value=("acme", "testing", "uuid1"),
+        )
+        info.start()
+        self.addCleanup(info.stop)
+        settings_patcher = mock.patch(
+            "polyaxon._functions.pipeline._pipeline_settings", {}
+        )
+        settings_patcher.start()
+        self.addCleanup(settings_patcher.stop)
+
+    def _published(self):
+        return [c.kwargs for c in self.client.log_outputs.call_args_list]
+
+    def test_success_publishes_result_synchronously(self):
+        run_worker("fnpkg.jobs:add")
+        assert self._published() == [{"async_req": False, "result": 5}]
+
+    def test_client_is_bound_to_the_pods_run(self):
+        # Never a run saved in a `.polyaxon/` folder the image may carry.
+        run_worker("fnpkg.jobs:add")
+        self.init.assert_called_once_with(
+            owner="acme", project="testing", run_uuid="uuid1", refresh_data=True
+        )
+        # The tracking run read the inputs when it was created
+        self.client.refresh_data.assert_not_called()
+
+    def test_arguments_are_the_run_inputs(self):
+        # `.remote()` values arrive verbatim: no rendering, no evaluation
+        self.client.run_data.inputs = {
+            "data": {"id": "123"},
+            "other": "{{ globals.run_outputs_path }}",
+        }
+        run_worker("fnpkg.jobs:echo")
+        assert self._published()[0]["result"] == {
+            "data": {"id": "123"},
+            "other": "{{ globals.run_outputs_path }}",
+        }
+
+    def test_records_the_ops_pipeline_settings(self):
+        run_worker("fnpkg.jobs:stale_hint")
+        assert pipeline._pipeline_settings == {}
+        run_worker("fnpkg.jobs:fan")
+        assert pipeline._pipeline_settings == {"queue": "agent/cpu", "concurrency": 2}
+
+    def test_script_ref(self):
+        run_worker("scripts/run.py:double")
+        assert self._published()[0]["result"] == 2
+
+    def test_no_bytecode_next_to_the_code(self):
+        run_worker("fnpkg.jobs:add")
+        run_worker("scripts/run.py:double")
+        assert [d for d, _, _ in os.walk(".") if "__pycache__" in d] == []
+        assert os.environ["PYTHONDONTWRITEBYTECODE"] == "1"
+
+    def test_exception_propagates_without_publishing(self):
+        # Errors reach the logs and status through `fn worker`, never outputs.
+        with pytest.raises(ValueError, match="bad input"):
+            run_worker("fnpkg.jobs:boom")
+        self.client.log_outputs.assert_not_called()
+
+    def test_success_publication_failure_raises(self):
+        self.client.log_outputs.side_effect = ApiException(status=500)
+        with pytest.raises(ApiException):
+            run_worker("fnpkg.jobs:add")
+
+    def test_non_json_results(self):
+        for ref, message in [
+            ("fnpkg.jobs:returns_app", "pass `ports=`"),
+            ("fnpkg.jobs:returns_set", "isn't JSON-portable"),
+        ]:
+            with pytest.raises(SerializationError, match=message):
+                run_worker(ref)
+        self.client.log_outputs.assert_not_called()
+
+    def test_result_inline_limit(self):
+        at_limit = "x" * (INLINE_LIMIT - 2)
+        assert encode_result(at_limit) == at_limit
+        with pytest.raises(SerializationError, match="1 MiB inline limit"):
+            encode_result(at_limit + "x")
+
+    def _declare_result(self, **io):
+        io = dict(name="result", isOptional=True, **io)
+        self.client.run_data.content = json.dumps({"outputs": [io]})
+
+    def test_result_must_fit_its_declared_type(self):
+        # The submitted declaration wins over the image's `-> str`; a key from a
+        # newer platform is ignored
+        for io, expected in [
+            ({"type": "int"}, "expected `int`, got `str`"),
+            ({"type": "int", "newKey": True}, "expected `int`, got `str`"),
+            (
+                {"type": "str", "validation": {"options": ["a", "b"]}},
+                r"expected `str` in \['a', 'b'\], got `str`",
+            ),
+        ]:
+            self._declare_result(**io)
+            with pytest.raises(SerializationError, match=expected):
+                run_worker("fnpkg.jobs:stale_hint")
+        self.client.log_outputs.assert_not_called()
+        # Checked, not coerced: a value that parses is published as returned
+        self._declare_result(type="int")
+        run_worker("fnpkg.jobs:numeric_string")
+        assert self._published()[0]["result"] == "5"
+
+    def test_rejected_result_stays_out_of_the_error(self):
+        self._declare_result(type="int")
+        with pytest.raises(SerializationError) as e:
+            run_worker("fnpkg.jobs:secret")
+        assert "s3cr3t" not in str(e.value)
+        assert e.value.__cause__ is None and e.value.__suppress_context__
+
+    def test_unreadable_declaration_is_not_checked(self):
+        # An older image can't read a newer `validation`: published unchecked
+        self._declare_result(type="int", validation={"newKey": True})
+        run_worker("fnpkg.jobs:stale_hint")
+        assert self._published()[0]["result"] == "bad"
+
+    def test_top_level_remote_is_blocked(self):
+        with mock.patch("polyaxon._functions.runs.RunClient") as remote_client:
+            with pytest.raises(DefinitionError, match="__main__"):
+                run_worker("fnpkg.toplevel:add")
+        remote_client.assert_not_called()
+        self.client.log_outputs.assert_not_called()
+
+    def test_offline_and_no_op_fail_before_running(self):
+        for key in ("is_offline", "no_op"):
+            with mock.patch.object(settings.CLIENT_CONFIG, key, True):
+                with pytest.raises(PolyaxonContainerException, match="NO_OP"):
+                    run_worker("fnpkg.jobs:add")
+        self.init.assert_not_called()
+
+    def test_input_read_errors(self):
+        for status in (401, 403):
+            self.init.side_effect = ApiException(status=status)
+            with pytest.raises(PolyaxonContainerException) as e:
+                run_worker("fnpkg.jobs:add")
+            assert str(e.value) == AUTH_ERROR
+        self.init.side_effect = ApiException(status=500)
+        with pytest.raises(ApiException):
+            run_worker("fnpkg.jobs:add")
+        self.client.log_outputs.assert_not_called()
+
+
+@pytest.mark.functions_mark
+class TestWorkerCommand(BaseTestCase):
+    def test_exit_codes(self):
+        runner = CliRunner()
+        with mock.patch("polyaxon._functions.worker.run_worker") as run:
+            result = runner.invoke(fn, ["worker", "--ref", "m:f"])
+            assert result.exit_code == 0, result.output
+            run.assert_called_once_with("m:f")
+
+            run.side_effect = ValueError("bad input")
+            result = runner.invoke(fn, ["worker", "--ref", "m:f"])
+            assert result.exit_code == 1
+
+    def test_function_exit_is_a_failure(self):
+        # The function returned nothing, so the run must not succeed.
+        for code in (0, None, 3):
+            with mock.patch("polyaxon._functions.worker.run_worker") as run:
+                run.side_effect = SystemExit(code)
+                result = CliRunner().invoke(fn, ["worker", "--ref", "m:f"])
+            assert result.exit_code == 1
+
+    def test_registered_and_hidden(self):
+        from polyaxon.cli import cli
+
+        assert cli.commands["fn"].hidden is True
+
+
+@pytest.mark.functions_mark
+class TestTerminationMessage(BaseTestCase):
+    def _termination_log(self):
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory)
+        log = os.path.join(directory, "termination-log")
+        open(log, "w").close()  # Kubernetes mounts the file before the container starts
+        patcher = mock.patch("polyaxon._functions.worker.TERMINATION_LOG", log)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return log
+
+    def test_failure_writes_termination_message(self):
+        log = self._termination_log()
+        with mock.patch("polyaxon._functions.worker.run_worker") as run:
+            run.side_effect = ValueError("bad input")
+            CliRunner().invoke(fn, ["worker", "--ref", "m:f"])
+        with open(log) as f:
+            assert f.read() == "ValueError: bad input"
+
+    def test_truncated_to_limit(self):
+        log = self._termination_log()
+        write_termination_message(ValueError("x" * 5000))
+        with open(log) as f:
+            assert len(f.read()) == TERMINATION_LIMIT
+
+    def test_skipped_outside_kubernetes(self):
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory)
+        log = os.path.join(directory, "termination-log")
+        with mock.patch("polyaxon._functions.worker.TERMINATION_LOG", log):
+            write_termination_message(ValueError("bad input"))
+        assert not os.path.exists(log)
