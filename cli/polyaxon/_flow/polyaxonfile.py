@@ -538,7 +538,7 @@ class V1Polyaxonfile(
     The Python arguments are accepted by `RunClient.create`, the `RunClient.create_from_*`
     methods, and `SandboxClient.create`.
 
-    Inline options are one more overlay after the `-f` files. Without `-f`, `-pm`,
+    Inline options are one more overlay after the `-f` files. Without `-f`,
     `--url`, or `--hub`, `--image` defines the run and the default polyaxonfile is not
     read. Since 2.19.0, `-P`, `--queue`, `--presets`, and the other operation flags apply
     after the files and the inline options.
@@ -1916,6 +1916,18 @@ class V1Operation(V1Polyaxonfile):
     >>> pathRef: ../data-processing/component-clean.yaml
     ...
     ```
+
+    A path can also name a Python file, `file.py` or `file.py:name`, holding an
+    `@op` or a component, as a model or a mapping:
+
+    ```yaml
+    >>> kind: operation
+    >>> pathRef: ../ml-modeling/jobs.py:train
+    ```
+
+    Without a name, Polyaxon reads `main`, or the only `@op` the file defines.
+    The CLI imports the file, as `polyaxon run -f jobs.py:train` does, so a Python
+    path can't be used from a component read with `hubRef` or `urlRef`.
 
     > Please note that you can only use this reference when using the CLI tool.
 

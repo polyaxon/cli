@@ -2124,7 +2124,8 @@ def upload(
     $ polyaxon ops upload -uid 8aac02e3a62a4f0aaa257c59da5eab80 --path-to="path/to/upload/to"
     """
     from polyaxon._cli.context import resolve_run
-    from polyaxon._client.run import UPLOAD_SKIPPED, RunClient
+    from polyaxon._client.run import RunClient
+    from polyaxon._client.uploads import UPLOAD_FAILED_MESSAGE, upload_path
 
     owner, _, project_name, run_uuid = resolve_run(
         project or ctx.obj.get("project"),
@@ -2132,7 +2133,6 @@ def upload(
         is_cli=True,
         show_context=ctx.obj.get("show_context", False),
     )
-    is_file = os.path.isfile(path_from) if path_from else False
     client = None
     try:
         client = RunClient(
@@ -2141,25 +2141,15 @@ def upload(
             run_uuid=run_uuid,
             manual_exceptions_handling=True,
         )
-        if is_file:
-            response = client.upload_artifact(
-                filepath=path_from,
-                path=path_to,
-                overwrite=True,
-                agent=agent,
-                ignore_agent_host=ignore_agent_host,
-            )
-        else:
-            response = client.upload_artifacts_dir(
-                dirpath=path_from,
-                path=path_to,
-                overwrite=True,
-                relative_to=path_from,
-                agent=agent,
-                ignore_agent_host=ignore_agent_host,
-                symlink_mode=symlink_mode,
-                symlink_report_limit=symlink_report_limit,
-            )
+        failure = upload_path(
+            client,
+            path_from=path_from,
+            path_to=path_to,
+            symlink_mode=symlink_mode,
+            symlink_report_limit=symlink_report_limit,
+            agent=agent,
+            ignore_agent_host=ignore_agent_host,
+        )
     except (
         ApiException,
         HTTPError,
@@ -2169,11 +2159,7 @@ def upload(
     ) as e:
         if sync_failure and client is not None:
             try:
-                client.log_failed(
-                    reason="OperationCli",
-                    message="Operation failed uploading artifacts. "
-                    "Check CLI output for details.",
-                )
+                client.log_failed(reason="OperationCli", message=UPLOAD_FAILED_MESSAGE)
             except Exception as status_error:
                 Printer.error("Could not mark the run failed: {}".format(status_error))
         handle_cli_error(
@@ -2181,31 +2167,13 @@ def upload(
         )
         sys.exit(1)
 
-    if not is_file and response is UPLOAD_SKIPPED:
-        reason = "UploadEmpty"
-        message = (
-            "Upload is empty: no files selected from `{}` "
-            "with symlink mode `{}`. Check that the folder contains files and "
-            "that ignore rules do not exclude them. If the folder contains "
-            "symlinks, use --symlink-mode resolve-safe to include targets within "
-            "the upload folder, or --symlink-mode resolve-all only if you intend "
-            "to include targets outside it."
-        ).format(path_from or ".", symlink_mode)
-        if not sync_failure:
-            Printer.print("No artifacts selected; upload skipped. " + message)
-            return
-    elif response and response.status_code == 200:
+    if not failure:
         Printer.success("Artifacts uploaded")
         return
-    else:
-        reason = "OperationCli"
-        message = "Error uploading artifacts."
-        if response is not None:
-            message += " Status: {}. Error: {}.".format(
-                response.status_code, response.content
-            )
-        else:
-            message += " No upload response was received."
+    reason, message = failure
+    if reason == "UploadEmpty" and not sync_failure:
+        Printer.print("No artifacts selected; upload skipped. " + message)
+        return
     if sync_failure:
         try:
             client.log_failed(reason=reason, message=message)

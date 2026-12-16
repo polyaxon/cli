@@ -7,6 +7,7 @@ from clipped.formatting import Printer
 from clipped.types.docker_image import validate_image
 from clipped.utils.paths import copy_file
 from polyaxon._cli.errors import handle_cli_error
+from polyaxon._cli.options import PolyaxonfilePath
 from polyaxon._config.spec import ConfigSpec
 from polyaxon._schemas.types import V1DockerfileType
 from polyaxon.exceptions import PolyaxonBuildException, PolyaxonSchemaError
@@ -23,14 +24,9 @@ def docker():
     "--file",
     "polyaxonfile",
     multiple=True,
-    type=click.Path(exists=True),
-    help="The polyaxonfiles to generate the dockerfile from.",
-)
-@click.option(
-    "-pm",
-    "--python-module",
-    type=str,
-    help="The python module to run.",
+    type=PolyaxonfilePath(),
+    help="The polyaxonfiles to generate the dockerfile from; the first may be a "
+    "Python file, `file.py` or `file.py:name`.",
 )
 @click.option(
     "--build-context",
@@ -54,9 +50,7 @@ def docker():
     default=False,
     help="Flag to track or not the file content.",
 )
-def generate(
-    polyaxonfile, python_module, build_context, destination, copy_path, params, track
-):
+def generate(polyaxonfile, build_context, destination, copy_path, params, track):
     """Generate a dockerfile given the polyaxonfile."""
     from clipped.utils.hashing import hash_value
     from polyaxon._docker.builder import DockerFileGenerator
@@ -83,7 +77,6 @@ def generate(
     else:
         specification = check_polyaxonfile(
             polyaxonfile=polyaxonfile,
-            python_module=python_module,
             params=params,
             verbose=False,
         )

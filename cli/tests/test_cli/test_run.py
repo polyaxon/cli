@@ -6,6 +6,8 @@ import pytest
 import tempfile
 from types import SimpleNamespace
 
+import click
+
 from polyaxon._cli.check import check
 from polyaxon._cli.run import run
 from polyaxon._client.run import RunClient
@@ -75,10 +77,10 @@ class TestCliRun(BaseCommandTestCase):
                 ")\n"
             )
             for command, args in (
-                (check, ["-pm", "{}:component".format(source)]),
+                (check, ["-f", "{}:component".format(source)]),
                 (
                     run,
-                    ["--project=owner/project", "-pm", "{}:component".format(source)],
+                    ["--project=owner/project", "-f", "{}:component".format(source)],
                 ),
             ):
                 with self.subTest(command=command.name):
@@ -192,7 +194,7 @@ class TestCliRun(BaseCommandTestCase):
                 run,
                 [
                     "--project=owner/project",
-                    "-pm",
+                    "-f",
                     "{}:component".format(source),
                     "-P",
                     "epochs=1",
@@ -208,6 +210,38 @@ class TestCliRun(BaseCommandTestCase):
         assert submitted["component"]["kind"] == "component"
         assert submitted["component"]["version"] == 1.1
         assert submitted["component"]["run"]["container"]["image"] == "busybox:1.36"
+
+    @patch("polyaxon._utils.cache.cache")
+    @patch("polyaxon._cli.dashboard.get_dashboard_url", return_value="run-url")
+    @patch("polyaxon._cli.context.resolve_project")
+    @patch("polyaxon._sdk.api.runs_v1_api.RunsV1Api.create_run")
+    def test_run_python_op(self, create_run, resolve_project, dashboard, cache):
+        resolve_project.return_value = ("owner", None, "project")
+        create_run.return_value = V1Run(
+            uuid="8aac02e3a62a4f0aaa257c59da5eab80",
+            name="train",
+            settings=V1RunSettings(),
+        )
+        with temp_cwd():
+            Path("jobs.py").write_text(
+                "from polyaxon.functions import op\n"
+                "@op(image='img')\n"
+                "def train(epochs: int = 3) -> None:\n"
+                "    raise RuntimeError('must not run')\n"
+            )
+
+            result = self.runner.invoke(
+                run,
+                ["--project=owner/project", "-f", "jobs.py:train", "-P", "epochs=5"],
+            )
+
+        assert result.exit_code == 0, (result.output, result.exception)
+        submitted = json.loads(create_run.call_args.kwargs["body"].content)
+        assert submitted["params"] == {"epochs": {"value": "5"}}
+        assert submitted["component"]["container"]["args"] == [
+            "--ref",
+            "jobs.py:train",
+        ]
 
     @patch("polyaxon._utils.cache.cache")
     @patch("polyaxon._cli.dashboard.get_dashboard_url", return_value="run-url")
@@ -818,7 +852,8 @@ class TestCliRun(BaseCommandTestCase):
 
         assert result.exit_code == 0, result.output
         assert run_operation.call_count == 1
-        assert run_operation.call_args.kwargs["symlink_mode"] == "skip"
+        # Unset: the spec's `symlinkMode`, else skip
+        assert run_operation.call_args.kwargs["symlink_mode"] is None
         assert run_operation.call_args.kwargs["symlink_report_limit"] == 20
 
     @patch("polyaxon._cli.run._run")
@@ -893,10 +928,20 @@ class TestCliRun(BaseCommandTestCase):
                 ["--upload", "--upload-from", str(root)],
                 ["--mount", str(root)],
             ):
-                for mode in (None, "error"):
-                    with self.subTest(upload=upload_args[0], mode=mode):
+                for mode, spec_mode in (
+                    (None, None),
+                    ("error", None),
+                    # The spec's, unless the flag is given
+                    (None, "error"),
+                    ("skip", "error"),
+                ):
+                    used = mode or spec_mode or "skip"
+                    with self.subTest(
+                        upload=upload_args[0], mode=mode, spec_mode=spec_mode
+                    ):
                         client.reset_mock()
                         approve.reset_mock()
+                        read_spec.return_value.symlink_mode = spec_mode
                         args = [
                             "--project=owner/project",
                             "--file=tests/fixtures/plain/simple_job.yml",
@@ -917,17 +962,105 @@ class TestCliRun(BaseCommandTestCase):
                         client.log_failed.assert_called_once()
                         status = client.log_failed.call_args.kwargs
                         assert status["reason"] == (
-                            "OperationCli" if mode else "UploadEmpty"
+                            "OperationCli" if used == "error" else "UploadEmpty"
                         )
-                        if not mode:
+                        if used == "skip":
                             assert str(root) in status["message"]
                             assert "symlink mode `skip`" in status["message"]
                             assert "--symlink-mode resolve-safe" in status["message"]
+                            assert "`symlinkMode`" in status["message"]
                         approve.assert_not_called()
                         client.upload_artifacts.assert_not_called()
                         kwargs = client.upload_artifacts_dir.call_args.kwargs
-                        assert kwargs["symlink_mode"] == (mode or "skip")
+                        assert kwargs["symlink_mode"] == used
                         assert kwargs["symlink_report_limit"] == 2
+
+    @patch("polyaxon._cli.operations.approve")
+    @patch("polyaxon._polyaxonfile.CompiledOperationSpecification.read")
+    @patch("polyaxon._utils.cache.cache")
+    @patch("polyaxon._cli.dashboard.get_dashboard_url", return_value="run-url")
+    @patch("polyaxon._cli.context.resolve_project")
+    @patch("polyaxon._client.run.RunClient")
+    def test_run_output_still_uploads_and_approves(
+        self, run_client, resolve_project, dashboard, cache, read_spec, approve
+    ):
+        resolve_project.return_value = ("owner", None, "project")
+        client = run_client.return_value
+        client.create.return_value = SimpleNamespace(
+            uuid="8aac02e3a62a4f0aaa257c59da5eab80",
+            name="run",
+            pending=V1RunPending.UPLOAD,
+            settings=V1RunSettings(),
+            content={},
+        )
+        client.client.sanitize_for_serialization.return_value = {"name": "run"}
+        client.upload_artifacts_dir.return_value = SimpleNamespace(status_code=200)
+        with tempfile.TemporaryDirectory() as directory:
+            read_spec.return_value.get_resolved_mount.return_value = [
+                SimpleNamespace(path_from=directory, path_to="code")
+            ]
+            path = os.path.join(directory, "run.json")
+            result = self.runner.invoke(
+                run,
+                [
+                    "--project=owner/project",
+                    "--file=tests/fixtures/plain/simple_job.yml",
+                    "--mount",
+                    directory,
+                    "-o",
+                    "path={}".format(path),
+                ],
+            )
+            assert result.exit_code == 0, (result.output, result.exception)
+            with open(path) as f:
+                assert json.load(f) == {"name": "run", "url": "run-url"}
+        # The run starts: its mount is uploaded, then it's approved
+        client.upload_artifacts_dir.assert_called_once()
+        approve.assert_called_once()
+
+    @patch("polyaxon._cli.operations.approve")
+    @patch("polyaxon._cli.operations.upload")
+    @patch("polyaxon._polyaxonfile.CompiledOperationSpecification.read")
+    @patch("polyaxon._utils.cache.cache")
+    @patch("polyaxon._cli.dashboard.get_dashboard_url", return_value="run-url")
+    @patch("polyaxon._cli.context.resolve_project")
+    @patch("polyaxon._client.run.RunClient")
+    def test_run_upload_goes_to_the_builder(
+        self, run_client, resolve_project, dashboard, cache, read_spec, upload, approve
+    ):
+        resolve_project.return_value = ("owner", None, "project")
+        client = run_client.return_value
+        # The run waits on its image: the builder takes the upload and the approval
+        client.create.return_value = SimpleNamespace(
+            uuid="8aac02e3a62a4f0aaa257c59da5eab80",
+            name="run",
+            pending=V1RunPending.BUILD,
+            settings=V1RunSettings(build={"uuid": "build1", "name": "build"}),
+            content={},
+        )
+        client.client.sanitize_for_serialization.return_value = {}
+        read_spec.return_value.get_resolved_mount.return_value = []
+        read_spec.return_value.symlink_mode = None
+        calls = []
+
+        def record(action):
+            def call(**kwargs):
+                calls.append((action, click.get_current_context().obj["run_uuid"]))
+
+            return call
+
+        upload.side_effect = record("upload")
+        approve.side_effect = record("approve")
+        result = self.runner.invoke(
+            run,
+            [
+                "--project=owner/project",
+                "--file=tests/fixtures/plain/simple_job.yml",
+                "--upload",
+            ],
+        )
+        assert result.exit_code == 0, (result.output, result.exception)
+        assert calls == [("upload", "build1"), ("approve", "build1")]
 
 
 @pytest.mark.cli_mark
@@ -1157,7 +1290,7 @@ class TestCliRunInlineOptions(BaseCommandTestCase):
                 ")\n"
             )
             op_spec = self.get_op_spec(
-                "-pm", "{}:component".format(source), "--image", "flag:v1"
+                "-f", "{}:component".format(source), "--image", "flag:v1"
             )
         assert op_spec.kind == "operation"
         assert _compile(op_spec).run.container.image == "flag:v1"

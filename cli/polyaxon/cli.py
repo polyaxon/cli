@@ -19,6 +19,7 @@ from polyaxon._cli.port_forward import port_forward
 from polyaxon._cli.projects import project
 from polyaxon._cli.run import run
 from polyaxon._cli.sandbox import sandbox
+from polyaxon._cli.services.fn import fn
 from polyaxon._cli.ssh import ssh
 from polyaxon._cli.version import check_cli_version, upgrade, version
 from polyaxon._services.values import PolyaxonServices
@@ -147,6 +148,7 @@ def cli(context, verbose, show_context, offline):
         "sandbox",
         "sbx",
         "ssh",
+        "fn",
     ]
     if not (
         context.invoked_subcommand in non_check_cmds
@@ -184,6 +186,8 @@ cli.add_command(dashboard)
 cli.add_command(admin)
 cli.add_command(port_forward)
 cli.add_command(completion)
+# Runs in the user's image, which sets no `POLYAXON_SERVICE`: always registered
+cli.add_command(fn)
 
 # INIT
 if PolyaxonServices.is_init():

@@ -1,6 +1,7 @@
 import click
 
 from clipped.formatting import Printer
+from polyaxon._cli.options import PolyaxonfilePath
 from polyaxon.logger import clean_outputs
 
 
@@ -10,14 +11,9 @@ from polyaxon.logger import clean_outputs
     "--file",
     "polyaxonfile",
     multiple=True,
-    type=click.Path(exists=True),
-    help="The polyaxon file to check.",
-)
-@click.option(
-    "-pm",
-    "--python-module",
-    type=str,
-    help="The python module to run.",
+    type=PolyaxonfilePath(),
+    help="The polyaxon file to check; the first may be a Python file, "
+    "`file.py` or `file.py:name`.",
 )
 @click.option(
     "--version",
@@ -49,13 +45,12 @@ from polyaxon.logger import clean_outputs
     help="To check the specification only without params validation.",
 )
 @clean_outputs
-def check(polyaxonfile, python_module, version, params, strict_params, lint):
+def check(polyaxonfile, version, params, strict_params, lint):
     """Check a polyaxonfile."""
     from polyaxon._polyaxonfile.check import check_polyaxonfile
 
     specification = check_polyaxonfile(
         polyaxonfile=polyaxonfile,
-        python_module=python_module,
         params=params,
         strict_params=strict_params,
         validate_params=not lint,

@@ -1,4 +1,5 @@
 from collections import namedtuple
+from contextlib import nullcontext, redirect_stdout
 import sys
 import time
 from typing import TYPE_CHECKING, Dict, List, Optional
@@ -116,7 +117,7 @@ def _run(
                 )
                 response_data["url"] = run_url
                 handle_output(response_data, output)
-                return
+                return response
             Printer.success(
                 "A new run was created: {}".format(get_instance_info(response))
             )
@@ -194,6 +195,7 @@ def _run(
                 build_uuid or run_instance.uuid,
                 path_to=upload_to,
                 path_from=upload_from,
+                mode=mode,
             )
 
         mounts = compiled_spec.get_resolved_mount()
@@ -269,14 +271,9 @@ def _run(
     "--file",
     "polyaxonfile",
     multiple=True,
-    type=click.Path(exists=True),
-    help="The polyaxonfiles to run.",
-)
-@click.option(
-    "-pm",
-    "--python-module",
-    type=str,
-    help="The python module containing the polyaxonfile to run.",
+    type=PolyaxonfilePath(),
+    help="The polyaxonfiles to run; the first may be a Python file, "
+    "`file.py` or `file.py:name`.",
 )
 @click.option(
     "--url",
@@ -292,7 +289,7 @@ def _run(
     "--image",
     type=str,
     help="The image to run, shortcut for `container: {image: ...}`. "
-    "Without -f/-pm/--url/--hub, the run is defined inline and the default "
+    "Without -f/--url/--hub, the run is defined inline and the default "
     "polyaxonfile is not read; use `-f polyaxonfile.yaml --image ...` to change "
     "its image. Inline options apply after the files.",
 )
@@ -342,7 +339,7 @@ def _run(
     is_flag=True,
     default=False,
     help="Enable `plugins.sandbox` (exec, filesystem and PTY API) on a service run. "
-    "Without -f/-pm/--url/--hub or a default polyaxonfile, the inline run is a "
+    "Without -f/--url/--hub or a default polyaxonfile, the inline run is a "
     "service; other kinds and matrix runs are rejected, never converted. "
     "It does not change which polyaxonfile is read.",
 )
@@ -558,7 +555,6 @@ def run(
     ctx,
     project,
     polyaxonfile,
-    python_module,
     url,
     hub,
     image,
@@ -652,16 +648,16 @@ def run(
     $ polyaxon run --sandbox --image python:3.12
     $ polyaxon run -f service.yaml --sandbox
 
-    If a python file contains a component main, you can run that component
+    Run a python file's `main`, or its only `@op`
 
     \b
-    $ polyaxon run -pm path/to/my-component.py
+    $ polyaxon run -f path/to/jobs.py
 
 
-    If a python file contains more than one component, you can specify the component to run
+    Run a specific `@op`, component or operation from a python file
 
     \b
-    $ polyaxon run -pm path/to/my-component.py:componentA
+    $ polyaxon run -f path/to/jobs.py:train -P epochs=5
 
 
     Uploading current folder to the default uploads path
@@ -760,7 +756,6 @@ def run(
 
     op_spec = check_polyaxonfile(
         polyaxonfile=polyaxonfile,
-        python_module=python_module,
         url=url,
         hub=hub,
         params=params,

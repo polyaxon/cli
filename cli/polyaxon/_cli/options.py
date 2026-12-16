@@ -1,6 +1,22 @@
 import click
 
 
+class PolyaxonfilePath(click.ParamType):
+    """An existing file, or `file.py:name` for a Python definition."""
+
+    name = "path"
+
+    def convert(self, value, param, ctx):
+        import os
+
+        from polyaxon._polyaxonfile.python import parse_python_ref
+
+        parsed = parse_python_ref(value)
+        if not os.path.exists(parsed[0] if parsed else value):
+            self.fail("Path '{}' does not exist.".format(value), param, ctx)
+        return value
+
+
 OPTIONS_OWNER = {
     "args": ["--owner", "-o"],
     "kwargs": dict(
