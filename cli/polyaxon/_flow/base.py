@@ -24,6 +24,7 @@ from polyaxon._flow.trigger_policies import V1TriggerPolicy
 from polyaxon._schemas.base import BaseSchemaModel
 from polyaxon._schemas.lifecycle import V1Statuses
 from polyaxon._schemas.types.mounts import V1Mount
+from polyaxon._utils.cli_constants import SYMLINK_MODES
 
 
 class BaseComponent(BaseSchemaModel):
@@ -44,11 +45,23 @@ class BaseComponent(BaseSchemaModel):
     is_approved: Optional[BoolOrRef] = Field(alias="isApproved", default=None)
     cost: Optional[FloatOrRef] = None
     mount: Optional[List[Union[StrictStr, V1Mount]]] = None
+    # How uploads, `polyaxon run -u` and the mounts, treat symlinks
+    symlink_mode: Optional[StrictStr] = Field(alias="symlinkMode", default=None)
 
     @field_validator("tags", "presets", **validation_before)
     def validate_str_list(cls, v):
         if isinstance(v, str):
             return to_list(v, check_str=True)
+        return v
+
+    @field_validator("symlink_mode")
+    def validate_symlink_mode(cls, v):
+        if v is not None and v not in SYMLINK_MODES:
+            raise ValueError(
+                "`symlinkMode` takes one of {}, got `{}`.".format(
+                    ", ".join(SYMLINK_MODES), v
+                )
+            )
         return v
 
     def get_resolved_mount(self):

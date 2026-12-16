@@ -76,6 +76,7 @@ from polyaxon._sdk.schemas.v1_run_edge_lineage import V1RunEdgeLineage
 from polyaxon._sdk.schemas.v1_run_edges_graph import V1RunEdgesGraph
 from polyaxon._sdk.schemas.v1_run_settings import V1RunSettings
 from polyaxon._sdk.schemas.v1_settings_catalog import V1SettingsCatalog
+from polyaxon._utils.cli_constants import DEFAULT_SYMLINK_MODE
 from polyaxon._utils.fqn_utils import (
     get_entity_full_name,
     split_owner_team_space,
@@ -2008,7 +2009,7 @@ class RunClient(ClientMixin):
         agent: Optional[str] = None,
         ignore_agent_host: bool = False,
         ignore_store: Optional[bool] = None,
-        symlink_mode: str = "skip",
+        symlink_mode: str = DEFAULT_SYMLINK_MODE,
         symlink_report_limit: int = 20,
     ):
         """Uploads a full directory to the run's artifacts store path.

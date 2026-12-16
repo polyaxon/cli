@@ -1,3 +1,5 @@
+from pathlib import PurePosixPath
+import posixpath
 from typing import Optional
 
 from clipped.compact.pydantic import Field, StrictStr
@@ -41,3 +43,20 @@ class V1Mount(BaseTypeConfig):
 
     path_from: Optional[StrictStr] = Field(alias="from", default=None)
     path_to: Optional[StrictStr] = Field(alias="to", default=None)
+
+    def get_upload_path(self, path: str) -> Optional[PurePosixPath]:
+        """Where a local path under this mount lands in its upload, relative to the
+        run's folder. `None` if it isn't under it, or if `to` leaves the run's
+        folder, which uploads reject.
+        """
+        source = PurePosixPath(self.path_from or ".")
+        path = PurePosixPath(path)
+        # Compared as written: both are relative to where Python starts
+        if not path.is_relative_to(source):
+            return None
+        subpath = path.relative_to(source)
+        # As the upload does, `to` is relative to the run's folder
+        to = PurePosixPath(posixpath.normpath((self.path_to or "").strip("/")))
+        if ".." in subpath.parts or ".." in to.parts:
+            return None
+        return to / subpath

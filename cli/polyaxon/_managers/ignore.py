@@ -9,7 +9,7 @@ from clipped.utils.lists import to_list
 from clipped.utils.paths import unix_style_path
 from polyaxon._config.manager import ConfigManager
 from polyaxon._utils import cli_constants
-from polyaxon._utils.cli_constants import SYMLINK_MODES
+from polyaxon._utils.cli_constants import DEFAULT_SYMLINK_MODE, SYMLINK_MODES
 from polyaxon.exceptions import PolyaxonClientException
 from polyaxon.logger import logger
 
@@ -249,7 +249,7 @@ class IgnoreConfigManager(ConfigManager):
         cls,
         path: Optional[str] = None,
         addtional_patterns: Optional[List[Pattern]] = None,
-        symlink_mode: str = "skip",
+        symlink_mode: str = DEFAULT_SYMLINK_MODE,
         symlink_report_limit: int = 20,
     ) -> List[str]:
         if symlink_mode not in SYMLINK_MODES:
@@ -339,8 +339,9 @@ class IgnoreConfigManager(ConfigManager):
             else:
                 raise PolyaxonClientException(
                     message + "\nRepair the links, add them to .polyaxonignore, or use "
-                    "--symlink-mode skip. Use resolve-safe to materialize internal links; "
-                    "choose resolve-all only to intentionally include external targets."
+                    "--symlink-mode skip (`symlinkMode` in a polyaxonfile). Use "
+                    "resolve-safe to materialize internal links; choose resolve-all "
+                    "only to intentionally include external targets."
                 )
 
         return unignored_files

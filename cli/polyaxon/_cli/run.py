@@ -7,8 +7,8 @@ import click
 from urllib3.exceptions import HTTPError
 
 from clipped.formatting import Printer
-from polyaxon._cli.options import OPTIONS_NAME, OPTIONS_PROJECT
-from polyaxon._utils.cli_constants import SYMLINK_MODES
+from polyaxon._cli.options import OPTIONS_NAME, OPTIONS_PROJECT, PolyaxonfilePath
+from polyaxon._utils.cli_constants import DEFAULT_SYMLINK_MODE, SYMLINK_MODES
 from polyaxon.logger import clean_outputs
 
 
@@ -40,7 +40,7 @@ def _run(
     output: Optional[str] = None,
     local: Optional[bool] = False,
     executor: Optional["RunnerKind"] = None,
-    symlink_mode: str = "skip",
+    symlink_mode: Optional[str] = None,
     symlink_report_limit: int = 20,
 ):
     from polyaxon._cli.dashboard import get_dashboard_url, get_project_subpath_url
@@ -56,6 +56,7 @@ def _run(
     )
     from polyaxon._cli.utils import handle_output
     from polyaxon._client.run import RunClient
+    from polyaxon._client.uploads import get_build
     from polyaxon._constants.globals import DEFAULT_UPLOADS_PATH
     from polyaxon._constants.metadata import META_UPLOAD_ARTIFACTS
     from polyaxon._flow.run.enums import V1RunPending
@@ -169,7 +170,7 @@ def _run(
         }
         ctx.invoke(run_shell)
 
-    def upload_run(run_uuid: str, path_from: str, path_to: str):
+    def upload_run(run_uuid: str, path_from: str, path_to: str, mode: str):
         ctx.obj = {
             "show_context": ctx.obj.get("show_context", False),
             "project": "{}/{}".format(owner_team, project_name),
@@ -180,11 +181,14 @@ def _run(
             path_to=path_to,
             path_from=path_from,
             sync_failure=True,
-            symlink_mode=symlink_mode,
+            symlink_mode=mode,
             symlink_report_limit=symlink_report_limit,
         )
 
     def upload_mounts(run_uuid: str):
+        compiled_spec = CompiledOperationSpecification.read(run_instance.content)
+        # The flag, else the spec's
+        mode = symlink_mode or compiled_spec.symlink_mode or DEFAULT_SYMLINK_MODE
         if upload:
             upload_run(
                 build_uuid or run_instance.uuid,
@@ -192,10 +196,11 @@ def _run(
                 path_from=upload_from,
             )
 
-        compiled_spec = CompiledOperationSpecification.read(run_instance.content)
         mounts = compiled_spec.get_resolved_mount()
         for mount in mounts:
-            upload_run(run_uuid, path_from=mount.path_from, path_to=mount.path_to)
+            upload_run(
+                run_uuid, path_from=mount.path_from, path_to=mount.path_to, mode=mode
+            )
 
         if approve_after and approve_after > 0:
             Printer.print(f"Waiting {approve_after}s to approve the run...")
@@ -224,14 +229,17 @@ def _run(
 
     runs_to_watch = [RunWatchSpec(run_instance.uuid, run_instance.name)]
 
-    build_uuid = None
-    if run_instance.pending == V1RunPending.BUILD and run_instance.settings.build:
-        build_uuid = run_instance.settings.build.get("uuid")
-        build_name = run_instance.settings.build.get("name")
-        runs_to_watch.insert(0, RunWatchSpec(build_uuid, build_name))
+    build = get_build(run_instance)
+    build_uuid = build.get("uuid") if build else None
+    if build:
+        runs_to_watch.insert(0, RunWatchSpec(build_uuid, build.get("name")))
 
     if is_uploading:
-        upload_mounts(build_uuid or run_instance.uuid)
+        # With `-o`, stdout holds only the run's data: progress goes to stderr
+        with redirect_stdout(sys.stderr) if output else nullcontext():
+            upload_mounts(build_uuid or run_instance.uuid)
+    if output:
+        return
 
     if local:
         for instance in runs_to_watch:
@@ -400,11 +408,10 @@ def _run(
 @click.option(
     "--symlink-mode",
     type=click.Choice(SYMLINK_MODES),
-    default="skip",
-    show_default=True,
     help="Directory uploads via --upload or mounts: skip omits links; resolve-safe "
     "uploads internal target contents; resolve-all also includes external targets; "
-    "error rejects links. Skipped links are reported in a warning.",
+    "error rejects links. Skipped links are reported in a warning. Defaults to the "
+    "polyaxonfile's `symlinkMode`, else skip.",
 )
 @click.option(
     "--symlink-report-limit",

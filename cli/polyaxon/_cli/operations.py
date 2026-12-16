@@ -34,7 +34,7 @@ from polyaxon._cli.options import (
 )
 from polyaxon._cli.utils import CommandSeparatorCommand, handle_output, write_stream
 from polyaxon._constants.metadata import META_IS_EXTERNAL, META_PORTS, META_REWRITE_PATH
-from polyaxon._utils.cli_constants import SYMLINK_MODES
+from polyaxon._utils.cli_constants import DEFAULT_SYMLINK_MODE, SYMLINK_MODES
 from polyaxon.api import (
     EXTERNAL_V1,
     REWRITE_EXTERNAL_V1,
@@ -2078,7 +2078,7 @@ def artifacts(
 @click.option(
     "--symlink-mode",
     type=click.Choice(SYMLINK_MODES),
-    default="skip",
+    default=DEFAULT_SYMLINK_MODE,
     show_default=True,
     help="Directory uploads: resolve-safe materializes internal targets; skip omits "
     "links; error rejects links; resolve-all also includes targets outside "

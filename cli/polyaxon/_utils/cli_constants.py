@@ -1,4 +1,5 @@
 SYMLINK_MODES = ("resolve-safe", "skip", "error", "resolve-all")
+DEFAULT_SYMLINK_MODE = "skip"
 
 
 INIT_COMMAND = (

@@ -937,6 +937,7 @@ class V1Component(V1Polyaxonfile):
         termination: [V1Termination](/docs/references/polyaxonfile/specification/termination/), optional
         plugins: [V1Plugins](/docs/references/polyaxonfile/specification/plugins/), optional
         mount: List[[V1Mount](/docs/references/polyaxonfile/specification/mount/)], optional
+        symlink_mode: str, optional
         build: [V1Build](/docs/references/polyaxonfile/orchestration/build/specification/), optional
         hooks: List[[V1Hook](/docs/references/polyaxonfile/orchestration/hooks/specification/)], optional
         inputs: [V1IO](/docs/references/polyaxonfile/specification/io/), optional
@@ -1284,6 +1285,23 @@ class V1Component(V1Polyaxonfile):
     >>>   ...
     ```
 
+    ### symlinkMode
+
+    > **Note**: ver 2.23+.
+
+    This section sets how directory uploads, `polyaxon run -u` and the mounts, treat symlinks:
+    `skip`, the default, omits links; `resolve-safe` uploads the contents of links whose targets
+    are inside the uploaded folder; `resolve-all` also uploads targets outside it; `error` rejects links.
+    `polyaxon run --symlink-mode` overrides it.
+    ```yaml
+    >>> operation:
+    >>>   ...
+    >>>   symlinkMode: resolve-safe
+    >>>   mount:
+    >>>     - ./src:code
+    >>>   ...
+    ```
+
     ### build
 
     > **Note**: Please check [V1Build](/docs/references/polyaxonfile/orchestration/build/specification/) for more details.
@@ -1387,6 +1405,7 @@ class V1Operation(V1Polyaxonfile):
         schedule: Union[[V1CronSchedule](/docs/references/polyaxonfile/orchestration/schedules/cron/), [V1IntervalSchedule](/docs/references/polyaxonfile/orchestration/schedules/interval/), [V1DateTimeSchedule](/docs/references/polyaxonfile/orchestration/schedules/datetime/)], optional  # noqa
         events: List[[V1EventTrigger](/docs/references/polyaxonfile/orchestration/events/specification/)], optional
         mount: List[[V1Mount](/docs/references/polyaxonfile/specification/mount/)], optional
+        symlink_mode: str, optional
         build: [V1Build](/docs/references/polyaxonfile/orchestration/build/specification/), optional
         hooks: List[[V1Hook](/docs/references/polyaxonfile/orchestration/hooks/specification/)], optional
         matrix: Union[[V1Mapping](/docs/references/polyaxonfile/orchestration/mapping/specification/), [V1GridSearch](/docs/references/polyaxonfile/orchestration/matrix/grid-search/), [V1RandomSearch](/docs/references/polyaxonfile/orchestration/matrix/random-search/), [V1Hyperband](/docs/references/polyaxonfile/orchestration/matrix/hyperband/), [V1Bayes](/docs/references/polyaxonfile/orchestration/matrix/bayesian-optimization/), [V1TPE](/docs/references/polyaxonfile/orchestration/matrix/tpe/), [V1Iterative](/docs/references/polyaxonfile/orchestration/matrix/iterative/)], optional  # noqa
@@ -1749,6 +1768,23 @@ class V1Operation(V1Polyaxonfile):
     >>>     - /path/in/host:/path/in/container  # defined as string
     >>>     - path_from: /path/in/host          # defined as object
     >>>       path_to: /path/in/container
+    >>>   ...
+    ```
+
+    ### symlinkMode
+
+    > **Note**: ver 2.23+.
+
+    This section sets how directory uploads, `polyaxon run -u` and the mounts, treat symlinks:
+    `skip`, the default, omits links; `resolve-safe` uploads the contents of links whose targets
+    are inside the uploaded folder; `resolve-all` also uploads targets outside it; `error` rejects links.
+    `polyaxon run --symlink-mode` overrides it.
+    ```yaml
+    >>> operation:
+    >>>   ...
+    >>>   symlinkMode: resolve-safe
+    >>>   mount:
+    >>>     - ./src:code
     >>>   ...
     ```
 

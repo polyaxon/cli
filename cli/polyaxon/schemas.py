@@ -156,6 +156,7 @@ from polyaxon._schemas.lifecycle import (
     V1Statuses,
 )
 from polyaxon._schemas.log_handler import V1LogHandler
+from polyaxon._schemas.types.mounts import V1Mount
 from polyaxon._schemas.version import V1Version
 from polyaxon._sdk.schemas.v1_activity import V1Activity
 from polyaxon._sdk.schemas.v1_agent import V1Agent

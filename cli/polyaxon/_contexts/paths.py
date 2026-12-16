@@ -1,5 +1,6 @@
 import os
-from typing import Optional
+from pathlib import PurePosixPath
+from typing import Optional, Union
 
 from clipped.config.contexts import get_project_path, get_temp_path
 from clipped.utils.enums import get_enum_value
@@ -80,6 +81,14 @@ def get_offline_path(
     return "{}/{}s/{}".format(
         path.rstrip("/"), get_enum_value(entity_kind), entity_value
     )
+
+
+def get_run_artifacts_path(path: Union[str, PurePosixPath] = "") -> str:
+    """A path in the run's folder, as its pod sees it: the compiler renders
+    `{{ globals.run_artifacts_path }}` with the run's own folder. As uploads do,
+    a leading "/" is the run's folder.
+    """
+    return str(PurePosixPath("{{ globals.run_artifacts_path }}", str(path).lstrip("/")))
 
 
 def mount_sandbox(path: Optional[str] = None):
