@@ -122,6 +122,7 @@ def validate_params(
                         connection=inp.connection,
                         to_init=inp.to_init,
                         to_env=inp.to_env,
+                        verbatim=inp.verbatim,
                     ),
                     type=inp.type,
                     is_flag=inp.is_flag,

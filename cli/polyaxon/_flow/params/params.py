@@ -28,6 +28,7 @@ V1_PARAM_KEYS = {
     "contextOnly",
     "context_only",
     "connection",
+    "verbatim",
 }
 
 
@@ -273,6 +274,7 @@ class V1Param(BaseSchemaModel, ctx_refs.RefMixin, ParamValueMixin):
         connection: str, optional
         to_init: bool, optional
         to_env: str, optional
+        verbatim: bool, optional
 
     ## YAML usage
 
@@ -298,7 +300,7 @@ class V1Param(BaseSchemaModel, ctx_refs.RefMixin, ParamValueMixin):
 
     ### Full-form syntax
 
-    The full-form syntax is required when using advanced features like `ref`, `toInit`, `toEnv`, `connection`, or `contextOnly`:
+    The full-form syntax is required when using advanced features like `ref`, `toInit`, `toEnv`, `connection`, `contextOnly`, or `verbatim`:
 
     ```yaml
     >>> params:
@@ -620,6 +622,27 @@ class V1Param(BaseSchemaModel, ctx_refs.RefMixin, ParamValueMixin):
     >>>   toEnv: ENV_VAR_NAME_TO_USE
     >>>   value: "some value"
     ```
+
+    ### verbatim
+
+    > **N.B**: Requires Polyaxon CLI and Polyaxon CE/EE version `>= 2.23`; older agents run it.
+
+    If true, the value is passed as written: Polyaxon still validates it against the input's type,
+    but neither renders its templates nor evaluates its text, so `"123"` stays a string
+    and `{{ name }}` reaches the run as written.
+
+    ```yaml
+    >>> greeting:
+    >>>   value: "Hello {{ name }}"
+    >>>   verbatim: true
+    ```
+
+    A CLI `-P` override replaces the value and clears the mark, so the override renders.
+    Python functions submitted with `.remote()` mark their arguments.
+
+    The mark protects the value, not the fields it is pasted into: a field that renders `{{ greeting }}`
+    in several passes, such as `environment.labels`, also renders the value's own templates.
+    Container `command` and `args` render once.
     """
 
     _IDENTIFIER = "param"
@@ -630,6 +653,12 @@ class V1Param(BaseSchemaModel, ctx_refs.RefMixin, ParamValueMixin):
     connection: Optional[StrictStr] = None
     to_init: Optional[bool] = Field(alias="toInit", default=None)
     to_env: Optional[StrictStr] = Field(alias="toEnv", default=None)
+    verbatim: Optional[bool] = None
+
+    @property
+    def is_template_ref(self) -> bool:
+        # A verbatim value is passed as written, never read as a template
+        return not self.verbatim and super().is_template_ref
 
     @field_validator("ref")
     @skip_partial

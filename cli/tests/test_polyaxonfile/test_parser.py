@@ -70,3 +70,15 @@ class TestPolyaxonfileParser(BaseTestCase):
         context["p8"] = "done"
         with pytest.raises(PolyaxonSchemaError, match="maximum rendering passes"):
             PolyaxonfileParser.parse_expression("{{ p0 }}", context)
+
+    def test_parse_io_keeps_verbatim_values(self):
+        io = {"name": "x", "type": "dict", "value": {"id": "123", "t": "{{ a }}"}}
+
+        assert PolyaxonfileParser.parse_io({**io, "verbatim": True}, {"a": 1}) == {
+            **io,
+            "verbatim": True,
+        }
+        assert PolyaxonfileParser.parse_io(dict(io), {"a": 1})["value"] == {
+            "id": 123,
+            "t": 1,
+        }

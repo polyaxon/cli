@@ -69,6 +69,15 @@ class TestShortFormParams(BaseTestCase):
         assert is_short_form_param({"contextOnly": True, "value": {}}) is False
         assert is_short_form_param({"context_only": True, "value": {}}) is False
         assert is_short_form_param({"connection": "my-conn", "value": "path"}) is False
+        assert is_short_form_param({"value": "{{ x }}", "verbatim": True}) is False
+        # A marked `None` is stored without its value
+        assert is_short_form_param({"verbatim": True}) is False
+
+    def test_verbatim_none_round_trips(self):
+        param = V1Param(value=None, verbatim=True)
+
+        assert param.to_dict() == {"verbatim": True}
+        assert V1Param.read(param.to_dict()) == param
 
     def test_normalize_param_value_short_form(self):
         """Test normalization of short-form values to full-form."""

@@ -491,6 +491,7 @@ class V1IO(BaseSchemaModel):
         connection: str, optional
         to_init: bool, optional
         to_env: str, optional
+        verbatim: bool, optional
         validation: [V1Validation](/docs/references/polyaxonfile/specification/validation/), optional
         delay_validation: bool, optional (**Deprecated**: please see validation.delay)
         options: List[any], optional (**Deprecated**: please see validation)
@@ -743,6 +744,24 @@ class V1IO(BaseSchemaModel):
     >>>     toEnv: MY_LEARNING_RATE
     ```
 
+    ### verbatim
+
+    > **N.B**: Requires Polyaxon CLI and Polyaxon CE/EE version `>= 2.23`; older agents run it.
+
+    If true, the value is passed as written,
+    see [params verbatim](/docs/references/polyaxonfile/specification/params/#verbatim).
+    A param for this input replaces the mark with its own.
+    Python functions mark the inputs that have a default,
+    so a CLI run that omits the argument gets the default as written.
+
+    ```yaml
+    >>> inputs:
+    >>>   - name: config
+    >>>     type: dict
+    >>>     value: {"id": "123"}
+    >>>     verbatim: true
+    ```
+
     ### validation [v2]
 
     A schema to use to validate the input/output value or to delay the validation to runtime.
@@ -954,6 +973,7 @@ class V1IO(BaseSchemaModel):
     connection: Optional[StrictStr] = None
     to_init: Optional[bool] = Field(alias="toInit", default=None)
     to_env: Optional[StrictStr] = Field(alias="toEnv", default=None)
+    verbatim: Optional[bool] = None
     value: Optional[Any] = None
     validation: Optional[V1Validation] = None
     delay_validation: Optional[bool] = Field(alias="delayValidation", default=None)

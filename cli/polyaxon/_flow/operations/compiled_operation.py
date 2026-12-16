@@ -119,6 +119,8 @@ class V1CompiledOperation(BaseOp, RunMixin):
                         if hasattr(value, "to_param"):
                             value = value.to_param()
                         i.value = value
+                        # The param decides, over a default's mark
+                        i.verbatim = current_param.verbatim
                         if current_param.connection:
                             i.connection = current_param.connection
                         if current_param.to_init:
@@ -139,6 +141,7 @@ class V1CompiledOperation(BaseOp, RunMixin):
                         connection=current_param.connection,
                         to_init=current_param.to_init,
                         to_env=current_param.to_env,
+                        verbatim=current_param.verbatim,
                     )
                 )
 

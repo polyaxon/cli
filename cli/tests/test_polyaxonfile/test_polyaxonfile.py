@@ -1138,6 +1138,69 @@ class TestPolyaxonfiles(BaseTestCase):
 
                 assert result == {"x": expected}
 
+    def test_verbatim_input_values_are_kept_as_sent(self):
+        values = {
+            "text": ("str", "1.50"),
+            "template": ("str", "{{ globals.uuid }}"),
+            "cfg": ("dict", {"id": "123", "x": "{{ globals.uuid }}"}),
+            "flag": ("any", "True"),
+            "items": ("List[str]", ["1.50", "{{ globals.uuid }}"]),
+        }
+        inputs = [{"name": name, "type": t} for name, (t, _) in values.items()]
+        contexts = {"globals": {"uuid": "abc123"}}
+        result = self._compile_input_values(
+            inputs,
+            {name: {"value": v, "verbatim": True} for name, (_, v) in values.items()},
+            contexts=contexts,
+        )
+
+        assert result == {name: v for name, (_, v) in values.items()}
+        # Unmarked values are still rendered and evaluated
+        result = self._compile_input_values(
+            inputs,
+            {name: {"value": v} for name, (_, v) in values.items()},
+            contexts=contexts,
+        )
+        assert result["cfg"] == {"id": 123, "x": "abc123"}
+        assert result["flag"] is True
+
+    def test_verbatim_default_until_a_param_replaces_it(self):
+        result = self._compile_input_values(
+            [
+                {"name": "a", "type": "dict", "value": {"id": "123"}, "verbatim": True},
+                {"name": "b", "type": "str", "value": "{{ x }}", "verbatim": True},
+            ],
+            {"b": {"value": "{{ globals.uuid }}"}},
+            contexts={"globals": {"uuid": "abc123"}},
+        )
+
+        assert result == {"a": {"id": "123"}, "b": "abc123"}
+
+    def test_verbatim_context_params_are_kept_as_sent(self):
+        run_config = V1CompiledOperation.read(
+            {
+                "kind": "compiled_operation",
+                "run": {"kind": "job", "container": {"image": "test"}},
+            }
+        )
+        run_config.apply_params(
+            params={"extra": {"value": "{{ globals.uuid }}", "verbatim": True}}
+        )
+        run_config = CompiledOperationSpecification.apply_operation_contexts(
+            run_config, contexts={"globals": {"uuid": "abc123"}}
+        )
+
+        assert run_config.contexts[0].value == "{{ globals.uuid }}"
+
+    def test_verbatim_values_are_type_checked(self):
+        for value in ("{{ n }}", "abc"):
+            with self.subTest(value=value):
+                with self.assertRaises(PolyaxonValidationError):
+                    self._compile_input_values(
+                        [{"name": "n", "type": "int"}],
+                        {"n": {"value": value, "verbatim": True}},
+                    )
+
     def test_typed_str_param_keeps_text_in_container_args(self):
         run_config = V1CompiledOperation.read(
             {
@@ -1271,6 +1334,20 @@ class TestPolyaxonfiles(BaseTestCase):
 
         assert op_config.params["n"].value == "0"
         assert run_config.inputs[0].value == 0
+
+    def test_cli_params_clear_the_file_verbatim_mark(self):
+        op_config = self._check_sdk_params(
+            "params:\n"
+            "  a: {value: '{{ globals.uuid }}', verbatim: true}\n"
+            "  b: {value: x, verbatim: true}\n"
+            "inputs: [{name: a, type: str}, {name: b, type: str}]\n"
+            "run: {kind: job, container: {image: base:v1}}\n",
+            {"b": "{{ globals.uuid }}"},
+        )
+
+        assert op_config.params["a"].verbatim is True
+        assert op_config.params["b"].verbatim is None
+        assert op_config.params["b"].value == "{{ globals.uuid }}"
 
     def test_sdk_params_merge_with_yaml_params(self):
         content = (
