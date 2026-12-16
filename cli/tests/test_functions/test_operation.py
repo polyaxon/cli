@@ -526,8 +526,8 @@ class TestRemote(BaseTestCase):
         tracking.TRACKING_RUN = previous
         calls = []
         self.run._wait.side_effect = lambda **kwargs: calls.append("flush")
-        anchor.client.runs_v1.create_run_status.side_effect = (
-            lambda *args, **kwargs: calls.append(kwargs["body"]["condition"].type)
+        anchor.client.runs_v1.create_run_status.side_effect = lambda *args, **kwargs: (
+            calls.append(kwargs["body"]["condition"].type)
         )
         with local_call(driver.component, {}):
             assert tracking.TRACKING_RUN is self.run
