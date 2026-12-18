@@ -24,9 +24,8 @@ class OfflineError(PolyaxonException):
 
 
 class SourceError(PolyaxonException):
-    """The function's code didn't reach the run: an empty or failed upload. The
-    run is marked failed and never starts. A nested call with `mount` outside a
-    manual pipeline raises before creating a run, with no `run_uuid`."""
+    """The function's code could not be uploaded. A pending upload fails
+    the run. A local owner can catch this error and continue running."""
 
     def __init__(self, message: str, run_uuid: Optional[str]):
         super().__init__(message)

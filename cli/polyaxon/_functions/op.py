@@ -339,36 +339,17 @@ def _check_fields(fields: Dict[str, Any]):
             )
 
 
-def _get_pipeline_settings(settings: Any) -> Dict[str, Any]:
-    """`pipeline=`: the queue and concurrency of the pipeline the op's call creates."""
-    if settings is None:
-        return {}
-    if not isinstance(settings, dict):
-        raise DefinitionError("`pipeline` takes a dict, got `{!r}`.".format(settings))
-    unknown = sorted(str(k) for k in settings.keys() - {"queue", "concurrency"})
-    if unknown:
-        raise DefinitionError(
-            "`pipeline` takes `queue` and `concurrency`, got {}.".format(
-                ", ".join("`{}`".format(k) for k in unknown)
-            )
-        )
-    queue = settings.get("queue")
-    if "queue" in settings and not isinstance(queue, str):
-        raise DefinitionError(
-            "`pipeline.queue` takes a string, got `{!r}`.".format(queue)
-        )
-    concurrency = settings.get("concurrency")
-    if "concurrency" in settings and (
+def _get_concurrency(concurrency: Any) -> Optional[int]:
+    """`concurrency=`: how many of the op's call's children run at once."""
+    if concurrency is not None and (
         isinstance(concurrency, bool)
         or not isinstance(concurrency, int)
         or concurrency < 1
     ):
         raise DefinitionError(
-            "`pipeline.concurrency` takes a positive int, got `{!r}`.".format(
-                concurrency
-            )
+            "`concurrency` takes a positive int, got `{!r}`.".format(concurrency)
         )
-    return dict(settings)
+    return concurrency
 
 
 def _build_component(
@@ -422,8 +403,8 @@ class Op:
         _check_target(fn)
         # `symlinkMode` and `symlink_mode` both reach the model; read one spelling
         fields = {_FIELD_NAMES.get(k, k): v for k, v in fields.items()}
-        # Not a component field: it sets up the pipeline the op's call creates
-        self._pipeline = _get_pipeline_settings(fields.pop("pipeline", None))
+        # Not a component field: it limits the children of the op's call
+        self._concurrency = _get_concurrency(fields.pop("concurrency", None))
         fields = _expand_upload(fields)
         self._fn = fn
         self._signature = _get_signature(fn)
@@ -445,11 +426,11 @@ class Op:
         return self._component.model_copy(deep=True)
 
     @property
-    def pipeline(self) -> Dict[str, Any]:
-        return dict(self._pipeline)
+    def concurrency(self) -> Optional[int]:
+        return self._concurrency
 
     def __call__(self, *args, **kwargs):
-        with local_call(self._component, self._pipeline) as run:
+        with local_call(self._component, self._concurrency) as run:
             if run:
                 _log(run.log_inputs, self._arguments(args, kwargs))
             value = self._fn(*args, **kwargs)

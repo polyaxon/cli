@@ -766,8 +766,8 @@ class RunClient(ClientMixin):
             managed_by: ManagedBy, optional, service that manages the operation.
             pending: str, to specify if the run is pending approval (requires human validation) or pending upload.  # noqa
             meta_info: dict, meta info to create the run with.
-            pipeline: str, optional, uuid of the manual pipeline to create the run in.
-            upstream: str, optional, uuid of the run in `pipeline` that made the call,
+            pipeline: str, optional, uuid of the run that owns the pipeline.
+            upstream: str, optional, uuid of the run that made the call,
                  linked to the new run with a `call` edge.
             image: str, optional, shortcut for `container: {image: ...}`.
             cmd: str or List[str], optional, shortcut for `cmd`,

@@ -1,10 +1,12 @@
+from pathlib import PurePosixPath
 import time
-from typing import List, Optional, Set, Tuple
+from typing import List, Optional, Tuple
 
 from clipped.utils.enums import get_enum_value
 from polyaxon import settings
 from polyaxon._client.run import RunClient
 from polyaxon._client.uploads import UPLOAD_FAILED_MESSAGE, upload_path
+from polyaxon._constants.globals import LOCAL_UPLOAD_ROOT
 from polyaxon._env_vars.getters.run import get_run_info
 from polyaxon._functions.exceptions import SourceError, WaitTimeout
 from polyaxon._schemas.lifecycle import LifeCycle, V1StatusCondition, V1Statuses
@@ -26,10 +28,8 @@ def _is_retryable(error: PolyaxonClientException) -> bool:
 def wait_for_done(
     client: RunClient,
     wait_timeout: Optional[float],
-    statuses: Optional[Set[str]] = None,
 ) -> Tuple[str, List[V1StatusCondition]]:
-    """Polls until a terminal status, or one of `statuses` if given; never sleeps
-    past the deadline."""
+    """Poll until a terminal status without sleeping past the deadline."""
     deadline = None if wait_timeout is None else time.monotonic() + wait_timeout
     status, conditions = None, []
     while True:
@@ -38,7 +38,7 @@ def wait_for_done(
         except PolyaxonClientException as e:
             if not _is_retryable(e):
                 raise
-        if status and (status in statuses if statuses else LifeCycle.is_done(status)):
+        if status and LifeCycle.is_done(status):
             return status, list(conditions or [])
         interval = settings.CLIENT_CONFIG.watch_interval
         if deadline is not None:
@@ -106,9 +106,13 @@ def _mark_failed(client: RunClient, reason: str, message: str):
 
 
 def upload_mounts(
-    client: RunClient, mounts: List[V1Mount], symlink_mode: Optional[str]
+    client: RunClient,
+    mounts: List[V1Mount],
+    symlink_mode: Optional[str],
+    *,
+    local: bool = False,
 ):
-    """Uploads like `polyaxon run`: `polyaxon ops upload --sync-failure` per mount."""
+    """A local caller can catch an upload error and continue its tracking run."""
     # Its own client, as each `polyaxon ops upload` has: uploading points it at the
     # agent and loads the run's namespace and store, which the create response
     # lacks. Approving and waiting stay on the platform client.
@@ -119,18 +123,28 @@ def upload_mounts(
         manual_exceptions_handling=True,
     )
     for mount in mounts:
+        destination = mount.path_to
+        if local:
+            path = mount.get_upload_path(mount.path_from or ".")
+            if path is None:
+                raise SourceError(
+                    "Mount destination must stay inside the upload.",
+                    run_uuid=client.run_uuid,
+                )
+            destination = str(PurePosixPath(LOCAL_UPLOAD_ROOT) / path)
         try:
             failure = upload_path(
                 uploader,
                 path_from=mount.path_from,
-                path_to=mount.path_to,
+                path_to=destination,
                 symlink_mode=symlink_mode or DEFAULT_SYMLINK_MODE,
             )
         except Exception as e:
             # The status reads as `polyaxon ops upload` writes it. The error keeps
             # a client error's message, such as the links the walk rejected, and
             # names other types only, because request errors carry the headers.
-            _mark_failed(client, "OperationCli", UPLOAD_FAILED_MESSAGE)
+            if not local:
+                _mark_failed(client, "OperationCli", UPLOAD_FAILED_MESSAGE)
             detail = (
                 str(e).rstrip(".")
                 if isinstance(e, PolyaxonClientException)
@@ -141,5 +155,6 @@ def upload_mounts(
                 run_uuid=client.run_uuid,
             ) from None
         if failure:
-            _mark_failed(client, *failure)
+            if not local:
+                _mark_failed(client, *failure)
             raise SourceError(failure[1], run_uuid=client.run_uuid)

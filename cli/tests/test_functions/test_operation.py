@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import itertools
+import os
 import pytest
 import threading
 from types import SimpleNamespace
@@ -7,14 +8,10 @@ from unittest import mock
 
 from polyaxon import settings
 from polyaxon._client.uploads import UPLOAD_FAILED_MESSAGE
-from polyaxon._constants.metadata import META_ANCHOR
+from polyaxon._constants.metadata import META_CONCURRENCY
 from polyaxon._flow.run.enums import V1RunPending
 from polyaxon._functions.operation import worker_import
-from polyaxon._functions.pipeline import (
-    LocalPipeline,
-    local_call,
-    set_pipeline_settings,
-)
+from polyaxon._functions.pipeline import LocalPipeline, local_call
 from polyaxon._schemas.lifecycle import V1StatusCondition, V1Statuses
 from polyaxon._utils.test_utils import BaseTestCase
 from polyaxon.exceptions import ApiException, PolyaxonClientException
@@ -46,7 +43,7 @@ def driver(n: int = 1) -> int:
     return n
 
 
-@op(image="img", pipeline={"queue": "agent/cpu"})
+@op(image="img", queue="agent/cpu")
 def outer(n: int) -> int:
     add.submit(0)
     # A nested call and threads join the call
@@ -95,7 +92,6 @@ class TestRemote(BaseTestCase):
         # Each test looks the pod's pipeline up again
         for name, value in [
             ("_pod_pipeline", None),
-            ("_pipeline_settings", {}),
             ("_local_pipeline", None),
         ]:
             patcher = mock.patch("polyaxon._functions.pipeline." + name, value)
@@ -310,67 +306,23 @@ class TestRemote(BaseTestCase):
     def _pipelines(self):
         return [c.kwargs["pipeline"] for c in self.client.create.call_args_list]
 
-    def _holder(self, *statuses):
-        holder = mock.MagicMock(owner="acme", project="test", run_uuid="holder1")
-        holder.get_statuses.side_effect = statuses or [(V1Statuses.RUNNING, [])]
-        return holder
-
-    def test_first_nested_call_anchors_a_pipeline(self):
+    def test_a_pods_children_join_its_run(self):
         get_run = self._in_pod()
         get_run.return_value = SimpleNamespace(name="train", pipeline=None)
-        holder = self._holder()
-        self.client_cls.side_effect = [self.client, holder, self.client]
         assert add.remote(1) == 3
         assert add.remote(2) == 3
-        holder.create.assert_called_once_with(
-            name="train",
-            content={"run": {"kind": "dag"}},
-            meta_info={META_ANCHOR: "parent1"},
-            pending=None,
-        )
+        # The server makes the pod's run their pipeline: no other run
         get_run.assert_called_once_with("acme", "testing", "parent1")
-        assert self._pipelines() == ["holder1", "holder1"]
+        assert self._pipelines() == ["parent1", "parent1"]
+        assert self.client.create.call_args.kwargs["upstream"] == "parent1"
+        assert self.client_cls.call_count == 2
 
-    def test_holder_takes_the_pipeline_settings(self):
-        get_run = self._in_pod()
-        get_run.return_value = SimpleNamespace(name="train", pipeline=None)
-        holder = self._holder()
-        self.client_cls.side_effect = [self.client, holder]
-        set_pipeline_settings({"queue": "agent/cpu", "concurrency": 4})
-        assert add.remote(1) == 3
-        holder.create.assert_called_once_with(
-            name="train",
-            content={"queue": "agent/cpu", "run": {"kind": "dag", "concurrency": 4}},
-            meta_info={META_ANCHOR: "parent1"},
-            pending=None,
-        )
-
-    def test_a_pods_pipeline_that_didnt_start(self):
-        get_run = self._in_pod()
-        get_run.return_value = SimpleNamespace(name="train", pipeline=None)
-        failed = _condition(V1Statuses.FAILED, "SchedulerPrepare", "Failed to compile.")
-        holder = self._holder((V1Statuses.COMPILED, []), (V1Statuses.FAILED, [failed]))
-        self.client_cls.side_effect = [self.client, holder, self.client]
-        with pytest.raises(PipelineError) as e:
-            add.remote(1)
-        assert str(e.value) == (
-            "Pipeline `holder1` didn't start (last status `failed`): "
-            "SchedulerPrepare: Failed to compile."
-        )
-        assert e.value.run_uuid == "holder1"
-        assert e.value.status == V1Statuses.FAILED
-        # The pod may have joined it: no other pipeline, no child
-        with pytest.raises(PipelineError) as again:
-            add.remote(2)
-        assert again.value is e.value
-        holder.create.assert_called_once()
-        self.client.create.assert_not_called()
-
-    def test_children_join_the_runs_manual_pipeline(self):
+    def test_a_childs_calls_join_its_pipeline(self):
         get_run = self._in_pod()
         get_run.side_effect = [
             SimpleNamespace(pipeline=SimpleNamespace(uuid="pipeline1", kind="dag")),
-            SimpleNamespace(meta_info={META_ANCHOR: "anchor1"}),
+            # A calling job
+            SimpleNamespace(runtime="job", meta_info=None),
         ]
         assert add.remote(1) == 3
         get_run.assert_called_with("acme", "testing", "pipeline1")
@@ -384,7 +336,7 @@ class TestRemote(BaseTestCase):
         get_run = self._in_pod()
         get_run.side_effect = [
             SimpleNamespace(pipeline=SimpleNamespace(uuid="dag1", kind="dag")),
-            SimpleNamespace(meta_info=None),
+            SimpleNamespace(runtime="dag", meta_info=None),
         ]
         assert add.remote(1) == 3
         assert add.remote(2) == 3
@@ -402,13 +354,13 @@ class TestRemote(BaseTestCase):
         get_run.assert_called_once_with("acme", "testing", "parent1")
         assert self._pipelines() == [None]
 
-    def test_mounted_children_need_a_manual_pipeline(self):
+    def test_mounted_children_of_a_matrix_op_raise(self):
         get_run = self._in_pod()
         get_run.return_value = SimpleNamespace(
             pipeline=SimpleNamespace(uuid="matrix1", kind="matrix")
         )
         mounted = op(add.fn, image="img", mount=[CODE_MOUNT])
-        with pytest.raises(SourceError, match="manual pipeline") as e:
+        with pytest.raises(SourceError, match="runs standalone") as e:
             mounted.remote(1)
         assert e.value.run_uuid is None
         self.client.create.assert_not_called()
@@ -417,7 +369,7 @@ class TestRemote(BaseTestCase):
         get_run = self._in_pod()
         get_run.side_effect = [
             SimpleNamespace(pipeline=SimpleNamespace(uuid="pipeline1", kind="dag")),
-            SimpleNamespace(meta_info={META_ANCHOR: "anchor1"}),
+            SimpleNamespace(runtime="job", meta_info=None),
         ]
         build = {"hubRef": "kaniko", "connection": "registry"}
         built = op(add.fn, image="img", mount=[CODE_MOUNT], build=build)
@@ -435,19 +387,14 @@ class TestRemote(BaseTestCase):
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(add.submit, range(4)))
         get_run.assert_called_once()
-        holders = [
-            c
-            for c in self.client.create.call_args_list
-            if META_ANCHOR in (c.kwargs.get("meta_info") or {})
-        ]
-        assert len(holders) == 1
+        assert self._pipelines() == ["parent1"] * 4
 
     def test_lookup_errors_are_not_cached(self):
         get_run = self._in_pod()
         get_run.side_effect = [
             ApiException(status=503),
             SimpleNamespace(pipeline=SimpleNamespace(uuid="pipeline1", kind="dag")),
-            SimpleNamespace(meta_info={META_ANCHOR: "anchor1"}),
+            SimpleNamespace(runtime="job", meta_info=None),
         ]
         with pytest.raises(ApiException):
             add.remote(1)
@@ -464,23 +411,26 @@ class TestRemote(BaseTestCase):
     def test_local_calls_in_a_pod_join_the_pods_pipeline(self):
         get_run = self._in_pod()
         get_run.return_value = SimpleNamespace(name="train", pipeline=None)
-        holder = self._holder()
-        self.client_cls.side_effect = [self.client, holder]
         assert driver(1) == 1
-        # The pod's run anchors it: the call isn't a run
-        assert holder.create.call_args.kwargs["meta_info"] == {META_ANCHOR: "parent1"}
+        # The pod's run owns it: the call isn't a run
+        assert self._pipelines() == ["parent1"]
         assert self.client.create.call_args.kwargs["upstream"] == "parent1"
 
-    def _on_laptop(self, *statuses, uploader=None):
-        """A local call's clients: its anchor's, its first child's, its pipeline's
-        (and uploader's), then its other children's."""
+    def _on_laptop(self, uploader=None):
+        """A local call's clients: its anchor's, its first child's (and the
+        uploader's), then its other children's."""
         anchor = mock.MagicMock(owner="acme", project="test", run_uuid="anchor1")
-        holder = self._holder(*statuses)
-        first = [anchor, self.client, holder] + ([uploader] if uploader else [])
+        first = [anchor, self.client] + ([uploader] if uploader else [])
         self.client_cls.side_effect = itertools.chain(
             first, itertools.repeat(self.client)
         )
-        return anchor, holder
+        return anchor
+
+    @staticmethod
+    def _anchor_spec(anchor):
+        kwargs = anchor.create.call_args.kwargs
+        assert kwargs["is_managed"] is False
+        return kwargs["content"].component
 
     @staticmethod
     def _statuses(client):
@@ -490,11 +440,41 @@ class TestRemote(BaseTestCase):
         ]
 
     def test_a_local_call_without_remote_calls_is_a_run(self):
-        anchor, holder = self._on_laptop()
+        anchor = self._on_laptop()
         assert driver(0) == 0
-        anchor.create.assert_called_once_with(name="driver", is_managed=False)
+        anchor.create.assert_called_once()
+        # A job with no container: the call runs here, its arguments are logged
+        assert self._anchor_spec(anchor).to_dict() == {
+            "name": "driver",
+            "run": {"kind": "job"},
+        }
+        assert anchor.create.call_args.kwargs["meta_info"] is None
         assert self._statuses(anchor) == [V1Statuses.RUNNING, V1Statuses.SUCCEEDED]
-        holder.create.assert_not_called()
+        self.client.create.assert_not_called()
+
+    def test_the_anchor_takes_only_its_childrens_queue_and_code(self):
+        anchor = self._on_laptop()
+        gated = self._relative_mount(
+            queue="agent/cpu",
+            is_approved=False,
+            hooks=[{"hubRef": "slack", "trigger": "succeeded"}],
+            tags=["nightly"],
+        )
+        assert gated(1) == 2
+        # No approval to wait for and no hook to fire for a call that runs here
+        assert self._anchor_spec(anchor).to_dict() == {
+            "name": "add",
+            "queue": "agent/cpu",
+            "mount": [".:code"],
+            "run": {"kind": "job"},
+        }
+
+    def test_the_anchor_carries_the_concurrency(self):
+        anchor = self._on_laptop()
+        fan = op(driver.fn, image="img", concurrency=2)
+        assert fan(0) == 0
+        # Its children's limit once the server promotes it
+        assert anchor.create.call_args.kwargs["meta_info"] == {META_CONCURRENCY: 2}
 
     def test_a_local_call_logs_its_inputs_and_result(self):
         self._on_laptop()
@@ -521,7 +501,7 @@ class TestRemote(BaseTestCase):
         self.init.assert_not_called()
 
     def test_a_local_call_tracks_its_anchor(self):
-        anchor, _ = self._on_laptop()
+        anchor = self._on_laptop()
         previous = mock.MagicMock()
         tracking.TRACKING_RUN = previous
         calls = []
@@ -529,7 +509,7 @@ class TestRemote(BaseTestCase):
         anchor.client.runs_v1.create_run_status.side_effect = lambda *args, **kwargs: (
             calls.append(kwargs["body"]["condition"].type)
         )
-        with local_call(driver.component, {}):
+        with local_call(driver.component):
             assert tracking.TRACKING_RUN is self.run
         self.init.assert_called_once_with(
             owner="acme", project="test", run_uuid="anchor1", collect_artifacts=True
@@ -540,27 +520,23 @@ class TestRemote(BaseTestCase):
         assert tracking.TRACKING_RUN is previous
 
     def test_a_flush_that_fails_still_ends_the_anchor(self):
-        anchor, _ = self._on_laptop()
+        anchor = self._on_laptop()
         self.run._wait.side_effect = OSError("disk full")
         assert driver(0) == 0
         assert self._statuses(anchor) == [V1Statuses.RUNNING, V1Statuses.SUCCEEDED]
         assert tracking.TRACKING_RUN is None
 
     def test_a_local_call_runs_as_a_pipeline(self):
-        anchor, holder = self._on_laptop()
+        anchor = self._on_laptop()
         assert outer(4) == 5
-        anchor.create.assert_called_once_with(name="outer", is_managed=False)
-        holder.create.assert_called_once_with(
-            name="outer",
-            content={"queue": "agent/cpu", "run": {"kind": "dag"}},
-            meta_info={META_ANCHOR: "anchor1"},
-            pending=None,
-        )
+        anchor.create.assert_called_once()
+        # Its children's default queue
+        assert self._anchor_spec(anchor).queue == "agent/cpu"
         # Its own remote calls, its nested call's and its threads'
         children = self.client.create.call_args_list
         assert len(children) == 6
         assert {(c.kwargs["pipeline"], c.kwargs["upstream"]) for c in children} == {
-            ("holder1", "anchor1")
+            ("anchor1", "anchor1")
         }
         # Synchronously: the process may exit right after the call
         assert self._statuses(anchor) == [V1Statuses.RUNNING, V1Statuses.SUCCEEDED]
@@ -571,97 +547,86 @@ class TestRemote(BaseTestCase):
         self.run.log_outputs.assert_called_once_with(async_req=False, result=5)
 
     def test_threads_first_remote_calls_create_one_pipeline(self):
-        # One client for all, `uuid1`: the pipeline reads it running
-        self.client.get_statuses.return_value = (V1Statuses.RUNNING, [])
-        with local_call(driver.component, {}):
+        # One client for all: the anchor is `uuid1` too
+        with local_call(driver.component):
             with ThreadPoolExecutor(max_workers=4) as pool:
                 list(pool.map(add.submit, range(4)))
         created = [c.kwargs for c in self.client.create.call_args_list]
         assert sum(k.get("is_managed") is False for k in created) == 1
-        assert sum(META_ANCHOR in k.get("meta_info", {}) for k in created) == 1
         children = [(k["pipeline"], k["upstream"]) for k in created if "upstream" in k]
         assert children == [("uuid1", "uuid1")] * 4
 
     def test_each_call_runs_its_own_pipeline(self):
         for _ in range(2):
-            anchor, holder = self._on_laptop()
+            anchor = self._on_laptop()
             assert driver(1) == 1
             anchor.create.assert_called_once()
-            holder.create.assert_called_once()
+        assert self._pipelines() == ["anchor1", "anchor1"]
         # After a call, remote calls run standalone
         self.client_cls.side_effect = None
         add.submit(1)
         assert self.client.create.call_args.kwargs["pipeline"] is None
 
+    def _relative_mount(self, **fields):
+        # The laptop sends its mounts to the server: relative to the working folder
+        cwd = os.getcwd()
+        os.chdir(CODE_ROOT)
+        self.addCleanup(os.chdir, cwd)
+        return op(add.fn, image="img", mount=[".:code"], **fields)
+
     def test_a_mounted_call_uploads_its_code_once(self):
         uploader = mock.MagicMock()
-        _, holder = self._on_laptop(uploader=uploader)
-        mounted = op(
-            add.fn, image="img", mount=[CODE_MOUNT], symlink_mode="resolve-safe"
-        )
+        anchor = self._on_laptop(uploader=uploader)
+        mounted = self._relative_mount(symlink_mode="resolve-safe")
         calls = []
-        holder.approve.side_effect = lambda: calls.append("approve")
         self.client.create.side_effect = lambda **kwargs: calls.append("child")
         with mock.patch(
             "polyaxon._functions.runs.upload_path",
             side_effect=lambda *a, **k: calls.append("upload"),
         ) as upload:
-            with local_call(mounted.component, {}):
+            with local_call(mounted.component):
                 mounted.submit(1)
                 mounted.submit(2)
-        kwargs = holder.create.call_args.kwargs
-        assert kwargs["content"]["mount"] == [{"from": CODE_ROOT, "to": "code"}]
-        assert kwargs["pending"] == V1RunPending.UPLOAD
+        # Its children map their mounts from the anchor's
+        assert self._anchor_spec(anchor).mount == [".:code"]
         self.client_cls.assert_any_call(
             owner="acme",
             project="test",
-            run_uuid="holder1",
+            run_uuid="anchor1",
             manual_exceptions_handling=True,
         )
         upload.assert_called_once_with(
-            uploader, path_from=CODE_ROOT, path_to="code", symlink_mode="resolve-safe"
+            uploader, path_from=".", path_to="source/code", symlink_mode="resolve-safe"
         )
-        # Its runs never upload: they pick their code from the pipeline's
-        assert calls == ["upload", "approve", "child", "child"]
+        # Its children never upload: they pick their code from the anchor's
+        assert calls == ["upload", "child", "child"]
         assert "pending" not in self.client.create.call_args.kwargs
+        anchor.approve.assert_not_called()
 
-    def test_a_pipeline_that_didnt_start_fails_the_calls_remote_calls(self):
-        failed = _condition(V1Statuses.FAILED, "SchedulerPrepare", "Failed to compile.")
-        # It failed, or reading its status did: either way the anchor may have
-        # joined it, so no other pipeline
-        for status, cause in [
-            ((V1Statuses.FAILED, [failed]), type(None)),
-            (_client_error(429), PolyaxonClientException),
-        ]:
-            _, holder = self._on_laptop(status)
-            errors = []
-            with local_call(driver.component, {}):
-                for i in range(2):
-                    with pytest.raises(PipelineError) as e:
-                        add.submit(i)
-                    errors.append(e.value)
-                # Its anchor runs: a local fallback goes on
-                assert add(1) == 2
-            assert errors[0] is errors[1]
-            assert errors[0].run_uuid == "holder1"
-            assert type(errors[0].__cause__) is cause
-            holder.create.assert_called_once()
-            self.client.create.assert_not_called()
+    def test_absolute_mounts_stay_on_the_laptop(self):
+        anchor = self._on_laptop()
+        mounted = op(add.fn, image="img", mount=[CODE_MOUNT])
+        with local_call(mounted.component):
+            with pytest.raises(SourceError, match="relative to the working") as e:
+                mounted.submit(1)
+        assert e.value.run_uuid == "anchor1"
+        # No laptop path reaches the server; the call still ends as tracked
+        assert self._anchor_spec(anchor).mount is None
+        self.client.create.assert_not_called()
+        assert self._statuses(anchor) == [V1Statuses.RUNNING, V1Statuses.SUCCEEDED]
 
     def test_an_anchor_that_didnt_start_fails_the_call(self):
-        anchor, holder = self._on_laptop()
+        anchor = self._on_laptop()
         create_status = anchor.client.runs_v1.create_run_status
         create_status.side_effect = [ApiException(status=400), None]
         ran = []
         with pytest.raises(PipelineError) as e:
-            with local_call(driver.component, {}):
+            with local_call(driver.component):
                 ran.append(True)
         assert ran == []
         assert str(e.value) == "Run `anchor1` of `driver` didn't start: ApiException."
         assert e.value.run_uuid == "anchor1"
         assert isinstance(e.value.__cause__, ApiException)
-        # No pipeline would count a created anchor against its concurrency
-        holder.create.assert_not_called()
         self.client.create.assert_not_called()
         # Kept, and ended with the call
         anchor.create.assert_called_once()
@@ -670,13 +635,13 @@ class TestRemote(BaseTestCase):
     def test_an_anchor_that_didnt_start_isnt_created_again(self):
         # Calls that waited for it raise its error
         for failing in ("create", "status"):
-            anchor, _ = self._on_laptop()
+            anchor = self._on_laptop()
             if failing == "create":
                 anchor.create.side_effect = ApiException(status=500)
             else:
                 create_status = anchor.client.runs_v1.create_run_status
                 create_status.side_effect = ApiException(status=400)
-            pipeline = LocalPipeline(driver.component, {})
+            pipeline = LocalPipeline(driver.component)
             errors = []
             for start in (pipeline.start, pipeline.start, pipeline.join):
                 with pytest.raises((ApiException, PipelineError)) as e:
@@ -687,7 +652,7 @@ class TestRemote(BaseTestCase):
             anchor.create.assert_called_once()
 
     def test_overlapping_calls_wait_for_the_anchor(self):
-        anchor, _ = self._on_laptop()
+        anchor = self._on_laptop()
         creating, release = threading.Event(), threading.Event()
 
         def create(**kwargs):
@@ -698,7 +663,7 @@ class TestRemote(BaseTestCase):
         entered = []
 
         def call(component, name):
-            with local_call(component, {}):
+            with local_call(component):
                 entered.append(name)
 
         first = threading.Thread(target=call, args=(driver.component, "first"))
@@ -715,23 +680,15 @@ class TestRemote(BaseTestCase):
         anchor.create.assert_called_once()
         self.init.assert_called_once()
 
-    def test_a_pipeline_that_doesnt_start_in_time(self):
-        self._on_laptop((V1Statuses.CREATED, []))
-        with mock.patch("polyaxon._functions.pipeline.PIPELINE_START_TIMEOUT", 0):
-            with pytest.raises(PipelineError, match="last status `created`") as e:
-                driver(1)
-        assert e.value.status == V1Statuses.CREATED
-        self.sleep.assert_not_called()
-
     def test_the_anchor_ends_with_the_call(self):
         for error, status in [
             (ValueError("bad"), V1Statuses.FAILED),
             (KeyboardInterrupt(), V1Statuses.STOPPED),
         ]:
-            anchor, _ = self._on_laptop()
+            anchor = self._on_laptop()
             self.run.reset_mock()
             with pytest.raises(type(error)):
-                with local_call(driver.component, {}):
+                with local_call(driver.component):
                     add.submit(1)
                     raise error
             assert self._statuses(anchor) == [V1Statuses.RUNNING, status]
@@ -745,7 +702,7 @@ class TestRemote(BaseTestCase):
 
         def other():
             try:
-                with local_call(add.component, {}):
+                with local_call(add.component):
                     started.set()
                     release.wait(5)
                     add.submit(2)
@@ -765,22 +722,21 @@ class TestRemote(BaseTestCase):
         return finish
 
     def test_overlapping_calls_share_one_pipeline_until_the_last_ends(self):
-        anchor, holder = self._on_laptop()
-        with local_call(driver.component, {}):
+        anchor = self._on_laptop()
+        with local_call(driver.component):
             add.submit(1)
             finish_other = self._start_other_call()
         # The other call keeps it running
         assert self._statuses(anchor) == [V1Statuses.RUNNING]
         assert [type(e) for e in finish_other()] == [ValueError]
-        holder.create.assert_called_once()
-        assert self._pipelines() == ["holder1", "holder1"]
+        assert self._pipelines() == ["anchor1", "anchor1"]
         # With the first call's status
         assert self._statuses(anchor) == [V1Statuses.RUNNING, V1Statuses.SUCCEEDED]
 
     def test_a_failed_first_call_ends_the_pipeline_at_once(self):
-        anchor, _ = self._on_laptop()
+        anchor = self._on_laptop()
         with pytest.raises(KeyboardInterrupt):
-            with local_call(driver.component, {}):
+            with local_call(driver.component):
                 add.submit(1)
                 finish_other = self._start_other_call()
                 raise KeyboardInterrupt
@@ -788,32 +744,32 @@ class TestRemote(BaseTestCase):
         assert self._statuses(anchor) == [V1Statuses.RUNNING, V1Statuses.STOPPED]
         # A call that starts now joins the ended pipeline: no second anchor
         with pytest.raises(PipelineError, match="its pipeline ended"):
-            with local_call(add.component, {}):
+            with local_call(add.component):
                 pass
         [error] = finish_other()
         assert str(error) == "`driver` stopped: its pipeline ended."
-        assert (error.run_uuid, error.status) == ("holder1", V1Statuses.STOPPED)
+        assert (error.run_uuid, error.status) == ("anchor1", V1Statuses.STOPPED)
         # Its remote call didn't escape the pipeline, and it ends once
-        assert self._pipelines() == ["holder1"]
+        assert self._pipelines() == ["anchor1"]
         assert self._statuses(anchor) == [V1Statuses.RUNNING, V1Statuses.STOPPED]
 
     def test_a_call_after_the_end_raises_the_end_not_a_remote_failure(self):
-        failed = _condition(V1Statuses.FAILED, "SchedulerPrepare", "Failed to compile.")
-        self._on_laptop((V1Statuses.FAILED, [failed]))
+        self._on_laptop()
+        mounted = op(add.fn, image="img", mount=[CODE_MOUNT])
         with pytest.raises(KeyboardInterrupt):
-            with local_call(driver.component, {}):
-                with pytest.raises(PipelineError, match="didn't start"):
-                    add.submit(1)
+            with local_call(mounted.component):
+                with pytest.raises(SourceError):
+                    mounted.submit(1)
                 finish_other = self._start_other_call()
                 raise KeyboardInterrupt
         with pytest.raises(PipelineError) as e:
-            with local_call(add.component, {}):
+            with local_call(add.component):
                 pass
-        assert str(e.value) == "`driver` stopped: its pipeline ended."
+        assert str(e.value) == "`add` stopped: its pipeline ended."
         finish_other()
 
     def test_status_writes_retry_server_errors(self):
-        anchor, _ = self._on_laptop()
+        anchor = self._on_laptop()
         create_status = anchor.client.runs_v1.create_run_status
         create_status.side_effect = [
             None,
@@ -836,7 +792,7 @@ class TestRemote(BaseTestCase):
     def test_an_end_that_cant_be_recorded(self):
         # After its retries
         failures = [None] + [ApiException(status=503)] * 3
-        anchor, _ = self._on_laptop()
+        anchor = self._on_laptop()
         create_status = anchor.client.runs_v1.create_run_status
         create_status.side_effect = failures
         with pytest.raises(PipelineError, match="Stop the run") as e:
@@ -845,17 +801,17 @@ class TestRemote(BaseTestCase):
         assert isinstance(e.value.__cause__, ApiException)
         assert create_status.call_count == 4
         # While another error is on its way, that error stays
-        anchor, _ = self._on_laptop()
+        anchor = self._on_laptop()
         create_status = anchor.client.runs_v1.create_run_status
         create_status.side_effect = failures
         with pytest.raises(ValueError):
-            with local_call(driver.component, {}):
+            with local_call(driver.component):
                 add.submit(1)
                 raise ValueError("bad")
 
     def test_remote_calls_after_the_last_call_run_standalone(self):
         # One that read the pipeline before the calls ended
-        pipeline = LocalPipeline(driver.component, {})
+        pipeline = LocalPipeline(driver.component)
         pipeline.end(V1Statuses.SUCCEEDED)
         assert pipeline.join() == (None, None)
         self.client_cls.assert_not_called()

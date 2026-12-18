@@ -11,7 +11,6 @@ from click.testing import CliRunner
 
 from polyaxon import settings
 from polyaxon._cli.services.fn import fn
-from polyaxon._functions import pipeline
 from polyaxon._functions.exceptions import DefinitionError, SerializationError
 from polyaxon._functions.types import INLINE_LIMIT
 from polyaxon._functions.worker import (
@@ -36,7 +35,7 @@ def add(a: int, b: int = 1) -> int:
     return a + b
 
 
-@op(image="img", pipeline={"queue": "agent/cpu", "concurrency": 2})
+@op(image="img", concurrency=2)
 def fan(x: int) -> int:
     return x
 
@@ -212,11 +211,6 @@ class TestRunWorker(WorkspaceTestCase):
         )
         info.start()
         self.addCleanup(info.stop)
-        settings_patcher = mock.patch(
-            "polyaxon._functions.pipeline._pipeline_settings", {}
-        )
-        settings_patcher.start()
-        self.addCleanup(settings_patcher.stop)
 
     def _published(self):
         return [c.kwargs for c in self.client.log_outputs.call_args_list]
@@ -246,11 +240,29 @@ class TestRunWorker(WorkspaceTestCase):
             "other": "{{ globals.run_outputs_path }}",
         }
 
-    def test_records_the_ops_pipeline_settings(self):
-        run_worker("fnpkg.jobs:stale_hint")
-        assert pipeline._pipeline_settings == {}
+    def _as_root(self, meta_info=None):
+        self.client.run_data.pipeline = None
+        self.client.run_data.meta_info = meta_info
+
+    def test_a_root_sets_its_childrens_concurrency(self):
+        self._as_root()
+        run_worker("fnpkg.jobs:add")
+        self.client.log_meta.assert_not_called()
         run_worker("fnpkg.jobs:fan")
-        assert pipeline._pipeline_settings == {"queue": "agent/cpu", "concurrency": 2}
+        self.client.log_meta.assert_called_once_with(async_req=False, concurrency=2)
+
+    def test_a_retry_keeps_the_concurrency_it_has(self):
+        # Its first attempt's, or a live change
+        self._as_root({"concurrency": 5})
+        run_worker("fnpkg.jobs:fan")
+        self.client.log_meta.assert_not_called()
+
+    def test_a_child_sets_no_concurrency(self):
+        # Only a top-level run owns children
+        self._as_root()
+        self.client.run_data.pipeline = mock.MagicMock(uuid="owner1")
+        run_worker("fnpkg.jobs:fan")
+        self.client.log_meta.assert_not_called()
 
     def test_script_ref(self):
         run_worker("scripts/run.py:double")

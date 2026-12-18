@@ -8,12 +8,12 @@ from typing import Any, Callable, Dict, Optional
 
 from polyaxon import settings
 from polyaxon._client.run import RunClient
+from polyaxon._constants.metadata import META_CONCURRENCY
 from polyaxon._env_vars.getters.run import get_run_info
 from polyaxon._flow.io.io import V1IO
 from polyaxon._functions.exceptions import SerializationError
 from polyaxon._functions.op import SCRIPT_MODULE, Op
 from polyaxon._functions.operation import worker_import
-from polyaxon._functions.pipeline import set_pipeline_settings
 from polyaxon._functions.types import RESULT, check_json, check_size
 from polyaxon.exceptions import (
     ApiException,
@@ -182,9 +182,14 @@ def run_worker(ref: str):
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     with worker_import(ref):
         fn = load_callable(ref)
-    if isinstance(fn, Op):
-        # The pipeline its remote calls create takes its `pipeline=`
-        set_pipeline_settings(fn.pipeline)
+    concurrency = fn.concurrency if isinstance(fn, Op) else None
+    # Only a root owns children. Set once: a retry keeps a live change
+    if (
+        concurrency
+        and not client.run_data.pipeline
+        and META_CONCURRENCY not in (client.run_data.meta_info or {})
+    ):
+        client.log_meta(async_req=False, **{META_CONCURRENCY: concurrency})
     names = inspect.signature(fn).parameters
     output = get_result_io(client)
     value = encode_result(

@@ -1,136 +1,38 @@
 from contextlib import contextmanager
+from pathlib import Path
 import threading
-from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
+from typing import Iterator, Optional, Tuple, Union
 
 from clipped.utils.enums import get_enum_value
 from polyaxon import settings
 from polyaxon._client.client import PolyaxonClient
 from polyaxon._client.run import RunClient
-from polyaxon._constants.metadata import META_ANCHOR
+from polyaxon._constants.metadata import META_CONCURRENCY
 from polyaxon._env_vars.getters.run import get_run_info
 from polyaxon._flow.component.component import V1Component
-from polyaxon._flow.run.enums import V1PipelineKind, V1RunPending
-from polyaxon._functions.exceptions import PipelineError, SourceError, WaitTimeout
-from polyaxon._functions.runs import (
-    get_client,
-    get_reason,
-    set_status,
-    upload_mounts,
-    wait_for_done,
-)
-from polyaxon._schemas.lifecycle import LifeCycle, V1Statuses
-from polyaxon._schemas.types.mounts import V1Mount
+from polyaxon._flow.operations.operation import V1Operation
+from polyaxon._flow.run.enums import V1PipelineKind, V1RunKind
+from polyaxon._functions.exceptions import PipelineError, SourceError
+from polyaxon._functions.runs import get_client, set_status, upload_mounts
+from polyaxon._schemas.lifecycle import V1Statuses
 from polyaxon.logger import logger
 from traceml import tracking
 from traceml.tracking.run import Run
 
 
-PIPELINE_START_TIMEOUT = 300
 # Guards `_pod_pipeline`, and `_local_pipeline` and its calls
 _pipeline_lock = threading.Lock()
-# `pipeline=` of the op whose call creates the pipeline: in a pod, the op the
-# worker loaded
-_pipeline_settings: Dict[str, Any] = {}
-# In a pod, its run's pipeline: the first remote call creates it
+# In a pod, the first remote call looks up its run's pipeline
 _pod_pipeline: Optional["PodPipeline"] = None
 # On a laptop, the pipeline of the op calls running in the process (#2185). A
 # process global, as `_importing_ref`: the threads they start join it too.
 _local_pipeline: Optional["LocalPipeline"] = None
 
 
-def set_pipeline_settings(settings: Dict[str, Any]):
-    global _pipeline_settings
-    _pipeline_settings = settings
-
-
-def _get_holder_content(
-    settings: Dict[str, Any], mounts: List[V1Mount]
-) -> Dict[str, Any]:
-    """A manual pipeline with the owning op's `queue` and `concurrency`, if set,
-    and the mounts its runs pick their code from."""
-    content = {"run": {"kind": "dag"}}
-    if "queue" in settings:
-        content["queue"] = settings["queue"]
-    if "concurrency" in settings:
-        content["run"]["concurrency"] = settings["concurrency"]
-    if mounts:
-        content["mount"] = [mount.to_dict() for mount in mounts]
-    return content
-
-
-def _wait_for_pipeline(holder: RunClient):
-    """Waits until the pipeline runs. By then its anchor has joined it, so the
-    anchor may end; and a pipeline that can't start has failed before any of its
-    runs is created."""
-    try:
-        status, conditions = wait_for_done(
-            holder,
-            PIPELINE_START_TIMEOUT,
-            statuses={V1Statuses.RUNNING} | LifeCycle.DONE_VALUES,
-        )
-    except WaitTimeout as e:
-        status, conditions = e.status, []
-    if status == V1Statuses.RUNNING:
-        return
-    reason = get_reason(conditions)
-    raise PipelineError(
-        "Pipeline `{}` didn't start (last status `{}`){}".format(
-            holder.run_uuid,
-            get_enum_value(status),
-            ": {}".format(reason) if reason else ".",
-        ),
-        run_uuid=holder.run_uuid,
-        status=status,
-    )
-
-
-def _create_pipeline(
-    name: str,
-    anchor: str,
-    pipeline_settings: Dict[str, Any],
-    mounts: List[V1Mount],
-    symlink_mode: Optional[str] = None,
-) -> str:
-    """Creates the pipeline that `anchor` joins, uploads its runs' code, and
-    returns the pipeline's uuid once it runs.
-
-    After the pipeline exists, every failure raises `SourceError` or
-    `PipelineError`. Callers keep that error and don't create a second
-    pipeline: the anchor may have joined the first.
-    """
-    holder = get_client()
-    holder.create(
-        name=name,
-        content=_get_holder_content(pipeline_settings, mounts),
-        meta_info={META_ANCHOR: anchor},
-        pending=V1RunPending.UPLOAD if mounts else None,
-    )
-    try:
-        if mounts:
-            upload_mounts(holder, mounts, symlink_mode)
-            holder.approve()
-        _wait_for_pipeline(holder)
-    except (SourceError, PipelineError):
-        raise
-    except Exception as e:
-        raise PipelineError(
-            "Pipeline `{}` didn't start: {}.".format(holder.run_uuid, type(e).__name__),
-            run_uuid=holder.run_uuid,
-        ) from e
-    return holder.run_uuid
-
-
 class Pipeline:
-    """A manual pipeline that remote calls join; the first one starts it.
+    """Share one lookup or local upload across concurrent remote calls."""
 
-    Once the pipeline exists, a failure is kept: the anchor may have joined it,
-    so later remote calls raise that error instead of creating another. Errors
-    before that, like a failed lookup, aren't kept: the next remote call tries
-    again.
-    """
-
-    def __init__(self, settings: Dict[str, Any]):
-        self._settings = settings
+    def __init__(self):
         self._lock = threading.Lock()
         # `(pipeline, upstream)` once started; `(None, None)`: runs are standalone
         self._result: Optional[Tuple[Optional[str], Optional[str]]] = None
@@ -156,25 +58,23 @@ class Pipeline:
 
 
 class PodPipeline(Pipeline):
-    """A pod's pipeline (#2182): the manual pipeline its run is in, or a new one
-    its run anchors. Any managed script has one, not only `fn worker`'s."""
+    """A managed script can own a pipeline or join its caller's pipeline."""
 
-    def __init__(self, api: PolyaxonClient, settings: Dict[str, Any]):
-        super().__init__(settings)
+    def __init__(self, api: PolyaxonClient):
+        super().__init__()
         self._api = api
 
     def _start(self) -> Tuple[Optional[str], Optional[str]]:
         owner, project, run_uuid = get_run_info()
         run = self._api.runs_v1.get_run(owner, project, run_uuid)
         if not run.pipeline:
-            # Its first nested call: the run anchors a new pipeline
-            pipeline = _create_pipeline(run.name, run_uuid, self._settings, [])
-            return pipeline, run_uuid
+            # The server promotes this run when it accepts the first child.
+            return run_uuid, run_uuid
         # A regular DAG, matrix or schedule op: its children stay standalone
         if run.pipeline.kind != V1PipelineKind.DAG:
             return None, None
         pipeline = self._api.runs_v1.get_run(owner, project, run.pipeline.uuid)
-        if not (pipeline.meta_info or {}).get(META_ANCHOR):
+        if pipeline.runtime not in (V1RunKind.JOB, V1RunKind.SERVICE):
             return None, None
         return run.pipeline.uuid, run_uuid
 
@@ -182,14 +82,15 @@ class PodPipeline(Pipeline):
 class LocalPipeline(Pipeline):
     """The pipeline that the op calls running on a laptop share (#2185).
 
-    The first call gives its settings and code, and the anchor, a run for that
-    call, starts with it. The first remote call creates the pipeline. The
-    pipeline ends when the last call does, or as soon as the first one fails.
+    The first call's tracking run owns the pipeline. It ends when the last
+    call returns, or as soon as the first one fails.
     """
 
-    def __init__(self, component: V1Component, settings: Dict[str, Any]):
-        super().__init__(settings)
+    def __init__(self, component: V1Component, concurrency: Optional[int] = None):
+        super().__init__()
         self._component = component
+        self._concurrency = concurrency
+        self._mounts = component.get_resolved_mount()
         self._anchor: Optional[RunClient] = None
         # Why the anchor didn't start or ended: op calls that start then raise
         # it. Remote calls raise `_error`
@@ -198,7 +99,7 @@ class LocalPipeline(Pipeline):
         self._run: Optional[Run] = None
         self._previous_run: Optional[Run] = None
         # Under `_pipeline_lock`, not `_lock`: op calls start and end while the
-        # first remote call creates the runs
+        # first remote call uploads the code
         self.calls = 0
 
     def start(self):
@@ -229,7 +130,28 @@ class LocalPipeline(Pipeline):
             return
         try:
             anchor = get_client()
-            anchor.create(name=self._component.name, is_managed=False)
+            mount = self._component.mount
+            if self._mounts:
+                sources = (Path(m.path_from or ".") for m in self._mounts)
+                if any(p.is_absolute() or ".." in p.parts for p in sources):
+                    # Keep local calls usable without sending laptop paths.
+                    self._mounts = mount = None
+            # Only what its children take from it, their queue and code. The
+            # call runs here: its container, hooks or approval don't apply
+            component = V1Component(
+                name=self._component.name,
+                queue=self._component.queue,
+                mount=mount,
+                run={"kind": V1RunKind.JOB},
+            )
+            anchor.create(
+                name=component.name,
+                content=V1Operation(component=component),
+                is_managed=False,
+                meta_info=(
+                    {META_CONCURRENCY: self._concurrency} if self._concurrency else None
+                ),
+            )
         except Exception as e:
             self._anchor_error = e
             raise
@@ -238,8 +160,6 @@ class LocalPipeline(Pipeline):
         try:
             set_status(anchor, V1Statuses.RUNNING)
         except Exception as e:
-            # A pipeline counts its anchor against its concurrency only while
-            # it runs: no pipeline without it
             self._anchor_error = PipelineError(
                 "Run `{}` of `{}` didn't start: {}.".format(
                     anchor.run_uuid, self._component.name, type(e).__name__
@@ -250,15 +170,17 @@ class LocalPipeline(Pipeline):
 
     def _start(self) -> Tuple[Optional[str], Optional[str]]:
         self._start_anchor()
-        anchor = self._anchor.run_uuid
-        pipeline = _create_pipeline(
-            self._component.name,
-            anchor,
-            self._settings,
-            self._component.get_resolved_mount(),
-            self._component.symlink_mode,
-        )
-        return pipeline, anchor
+        anchor = self._anchor
+        if self._mounts is None:
+            raise SourceError(
+                "Nested calls require mount sources relative to the working folder.",
+                run_uuid=anchor.run_uuid,
+            )
+        if self._mounts:
+            upload_mounts(
+                anchor, self._mounts, self._component.symlink_mode, local=True
+            )
+        return anchor.run_uuid, anchor.run_uuid
 
     def end(self, status: str, strict: bool = False):
         """Ends the anchor, once; the server then stops the pipeline's unfinished
@@ -273,7 +195,7 @@ class LocalPipeline(Pipeline):
                     "`{}` {}: its pipeline ended.".format(
                         self._component.name, get_enum_value(status)
                     ),
-                    run_uuid=self._result[0] if self._result else None,
+                    run_uuid=self._anchor.run_uuid if self._anchor else None,
                     status=status,
                 )
                 self._error = self._error or ended
@@ -311,13 +233,10 @@ class LocalPipeline(Pipeline):
 
 @contextmanager
 def local_call(
-    component: V1Component, pipeline_settings: Dict[str, Any]
+    component: V1Component, concurrency: Optional[int] = None
 ) -> Iterator[Optional[Run]]:
-    """Wraps an op's call. On a laptop, the call joins the anchor and the
-    pipeline of the calls already running, or starts new ones; the call that
-    starts them gets the anchor's tracking run. In a pod, it does nothing: the
-    pod's run anchors the pipeline. With NO_OP or offline, it does nothing
-    either: remote calls raise `OfflineError`."""
+    """Share the first local call's tracking run until all calls exit.
+    Managed pods already have a run. Offline and NO_OP calls run locally."""
     global _local_pipeline
     if (
         settings.CLIENT_CONFIG.is_managed
@@ -330,7 +249,7 @@ def local_call(
         pipeline = _local_pipeline
         first = pipeline is None
         if first:
-            pipeline = _local_pipeline = LocalPipeline(component, pipeline_settings)
+            pipeline = _local_pipeline = LocalPipeline(component, concurrency)
         pipeline.calls += 1
     status = V1Statuses.FAILED
     try:
@@ -359,15 +278,13 @@ def local_call(
 
 
 def get_pipeline(client: RunClient) -> Tuple[Optional[str], Optional[str]]:
-    """Returns `(pipeline, upstream)` for a remote call, or `(None, None)` when
-    the run is standalone. In a pod, the pipeline is its run's; on a laptop, the
-    running op calls'."""
+    """Return the owner and the immediate caller."""
     global _pod_pipeline
     if not settings.CLIENT_CONFIG.is_managed:
         pipeline = _local_pipeline
         return pipeline.join() if pipeline else (None, None)
     with _pipeline_lock:
         if _pod_pipeline is None:
-            _pod_pipeline = PodPipeline(client.client, _pipeline_settings)
+            _pod_pipeline = PodPipeline(client.client)
         pipeline = _pod_pipeline
     return pipeline.join()

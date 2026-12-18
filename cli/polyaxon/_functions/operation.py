@@ -133,7 +133,7 @@ class Invocation:
         )
 
     def cancel(self):
-        """Stops this run only."""
+        """Stop the run and any unfinished children it owns."""
         self._client.stop()
 
     def __repr__(self):
@@ -153,8 +153,7 @@ class Operation:
         return self._operation.model_copy(deep=True)
 
     def submit(self) -> Invocation:
-        """Submits the run and returns once it's accepted and its code uploaded; a
-        call's first remote call also waits for its pipeline to start."""
+        """Submit the run and return once it's accepted and its code uploaded."""
         ref = _importing_ref
         if ref:
             raise DefinitionError(
@@ -169,13 +168,10 @@ class Operation:
         mounts = self._operation.component.get_resolved_mount()
         pipeline, upstream = get_pipeline(client)
         if mounts and not pipeline:
-            # In a pod, `./src` isn't there: only a manual pipeline passes the
-            # upload of its code down
             if settings.CLIENT_CONFIG.is_managed:
                 raise SourceError(
-                    "`{}` has `mount`, but only a manual pipeline passes its upload "
-                    "to nested calls; a call from a DAG, matrix or schedule op runs "
-                    "standalone. Put the code in the image.".format(
+                    "`{}` has `mount`, but a call from a DAG, matrix or schedule op "
+                    "runs standalone. Put the code in the image.".format(
                         self._operation.component.name
                     ),
                     run_uuid=None,

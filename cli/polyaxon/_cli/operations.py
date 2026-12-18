@@ -2364,7 +2364,10 @@ def service(ctx, project, uid, yes, external, url):
             e, message="Could not find run `{}`.".format(run_uuid), sys_exit=True
         )
 
-    if client.run_data.kind != V1RunKind.SERVICE:
+    if client.run_data.kind != V1RunKind.SERVICE and not (
+        client.run_data.kind == V1RunKind.DAG
+        and client.run_data.runtime == V1RunKind.SERVICE
+    ):
         Printer.warning(
             "Command expected an operation of "
             "kind `service` received kind: `{}`!".format(client.run_data.kind)

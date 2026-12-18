@@ -219,23 +219,20 @@ class TestOpDefinition(BaseTestCase):
             ({"container": V1Container(image="i", args=["x"])}, "container.command"),
             ({"image": "a", "container": {"image": "b"}}, "not both"),
             ({"bogus": 1}, "Invalid `@op` fields"),
-            ({"pipeline": "agent/cpu"}, "`pipeline` takes a dict"),
-            ({"pipeline": {"queue": "q", "limit": 2}}, "got `limit`"),
-            ({"pipeline": {"queue": 1}}, "pipeline.queue"),
-            ({"pipeline": {"concurrency": 0}}, "pipeline.concurrency"),
-            ({"pipeline": {"concurrency": True}}, "pipeline.concurrency"),
-            ({"pipeline": {"concurrency": "2"}}, "pipeline.concurrency"),
+            ({"pipeline": {"concurrency": 2}}, "Invalid `@op` fields"),
+            ({"concurrency": 0}, "`concurrency` takes a positive int"),
+            ({"concurrency": True}, "`concurrency` takes a positive int"),
+            ({"concurrency": "2"}, "`concurrency` takes a positive int"),
         ]:
             with pytest.raises(DefinitionError, match=message):
                 op(plain, **fields)
 
-    def test_pipeline_settings(self):
-        settings = {"queue": "agent/cpu", "concurrency": 4}
-        fan = op(plain, pipeline=settings)
-        assert fan.pipeline == settings
+    def test_concurrency(self):
+        fan = op(plain, concurrency=4)
+        assert fan.concurrency == 4
         # Kept on the op, not in the component
         assert fan.component.to_dict() == op(plain).component.to_dict()
-        assert bare.pipeline == {}
+        assert bare.concurrency is None
 
     def test_mount(self):
         ref = "{}:plain".format(__name__)
