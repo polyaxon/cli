@@ -232,18 +232,23 @@ class LocalPipeline(Pipeline):
                 )
 
 
+def is_recorded() -> bool:
+    """Whether a local call is a run. Managed pods already have one; offline and
+    NO_OP calls are plain Python."""
+    return not (
+        settings.CLIENT_CONFIG.is_managed
+        or settings.CLIENT_CONFIG.no_op
+        or settings.CLIENT_CONFIG.is_offline
+    )
+
+
 @contextmanager
 def local_call(
     component: V1Component, concurrency: Optional[int] = None
 ) -> Iterator[Optional[Run]]:
-    """Share the first local call's tracking run until all calls exit.
-    Managed pods already have a run. Offline and NO_OP calls run locally."""
+    """Share the first local call's tracking run until all calls exit."""
     global _local_pipeline
-    if (
-        settings.CLIENT_CONFIG.is_managed
-        or settings.CLIENT_CONFIG.no_op
-        or settings.CLIENT_CONFIG.is_offline
-    ):
+    if not is_recorded():
         yield
         return
     with _pipeline_lock:
@@ -279,12 +284,18 @@ def local_call(
             pipeline.end(V1Statuses.SUCCEEDED, strict=not failed)
 
 
-def get_pipeline(client: RunClient) -> Tuple[Optional[str], Optional[str]]:
+def get_local_pipeline() -> Optional[LocalPipeline]:
+    """The pipeline of the op calls running on this laptop, if any."""
+    return _local_pipeline
+
+
+def get_pipeline(
+    client: RunClient, local: Optional[LocalPipeline]
+) -> Tuple[Optional[str], Optional[str]]:
     """Return the owner and the immediate caller."""
     global _pod_pipeline
     if not settings.CLIENT_CONFIG.is_managed:
-        pipeline = _local_pipeline
-        return pipeline.join() if pipeline else (None, None)
+        return local.join() if local else (None, None)
     with _pipeline_lock:
         if _pod_pipeline is None:
             _pod_pipeline = PodPipeline(client.client)

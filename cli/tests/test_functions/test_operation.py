@@ -5,6 +5,7 @@ import os
 import pytest
 import threading
 from types import SimpleNamespace
+from typing import Any
 from unittest import mock
 
 from polyaxon import settings
@@ -19,6 +20,7 @@ from polyaxon._utils.test_utils import BaseTestCase
 from polyaxon.exceptions import ApiException, PolyaxonClientException
 from polyaxon.functions import (
     ArgumentError,
+    AsyncInvocation,
     DefinitionError,
     Invocation,
     InvocationError,
@@ -61,6 +63,28 @@ async def fetch(n: int) -> int:
     if n < 0:
         raise ValueError("negative")
     return n * 2
+
+
+@op(image="img")
+async def hold(n: int, event: Any = None) -> int:
+    add.submit(n)
+    if event:
+        await event.wait()
+    return n * 2
+
+
+@op(image="img")
+async def relay(n: int) -> int:
+    return await add.aio.remote(n)
+
+
+async def _until(condition):
+    # A local call's run starts and ends in threads
+    async def poll():
+        while not condition():
+            await asyncio.sleep(0.001)
+
+    await asyncio.wait_for(poll(), 10)
 
 
 @op(image="img", queue="agent/cpu")
@@ -387,6 +411,7 @@ class TestRemote(BaseTestCase):
             (([1, 2], itertools.count()), {}),
             ((["x"],), {}),
             (([add.attach("uuid0")],), {}),
+            (([add.aio.attach("uuid0")],), {}),
             (([1],), {"concurrency": 0}),
             (([1],), {"concurrency": True}),
         ]:
@@ -689,13 +714,14 @@ class TestRemote(BaseTestCase):
         anchor = self._on_laptop()
 
         async def main():
-            call = fetch(2)
+            event = asyncio.Event()
+            call = hold(2, event)
             anchor.create.assert_not_called()
             task = asyncio.ensure_future(call)
-            # Up to the function's own `await`
-            await asyncio.sleep(0)
+            await _until(self._pipelines)
             assert self._statuses(anchor) == [V1Statuses.RUNNING]
             self.run.log_outputs.assert_not_called()
+            event.set()
             return await task
 
         assert asyncio.run(main()) == 4
@@ -706,8 +732,8 @@ class TestRemote(BaseTestCase):
 
     def test_an_async_call_that_doesnt_return(self):
         async def cancel():
-            task = asyncio.ensure_future(fetch(1))
-            await asyncio.sleep(0)
+            task = asyncio.ensure_future(hold(1, asyncio.Event()))
+            await _until(lambda: len(self._pipelines()) == 2)
             task.cancel()
             await task
 
@@ -720,16 +746,78 @@ class TestRemote(BaseTestCase):
                 asyncio.run(main())
             assert self._statuses(anchor) == [V1Statuses.RUNNING, status]
 
+    def test_a_call_cancelled_while_its_run_starts_or_ends_still_ends_it(self):
+        for request, status in [
+            (self.run._wait, V1Statuses.SUCCEEDED),
+            (self.init, V1Statuses.STOPPED),
+        ]:
+            anchor = self._on_laptop()
+            blocked, release = threading.Event(), threading.Event()
+
+            def block(**kwargs):
+                blocked.set()
+                release.wait(10)
+                return self.run
+
+            request.side_effect = block
+
+            async def main():
+                task = asyncio.ensure_future(hold(1))
+                await _until(blocked.is_set)
+                task.cancel()
+                # The call waits for the request
+                await asyncio.sleep(0)
+                assert not task.done()
+                release.set()
+                await task
+
+            with pytest.raises(asyncio.CancelledError):
+                asyncio.run(main())
+            assert self._statuses(anchor) == [V1Statuses.RUNNING, status]
+
     def test_concurrent_async_calls_share_a_run(self):
         anchor = self._on_laptop()
 
         async def main():
-            return await asyncio.gather(fetch(1), fetch(2))
+            event = asyncio.Event()
+            calls = asyncio.gather(hold(1, event), hold(2, event))
+            await _until(lambda: len(self._pipelines()) == 2)
+            event.set()
+            return await calls
 
         assert asyncio.run(main()) == [2, 4]
         anchor.create.assert_called_once()
         assert self._pipelines() == ["anchor1", "anchor1"]
         assert self._statuses(anchor) == [V1Statuses.RUNNING, V1Statuses.SUCCEEDED]
+
+    def _record_threads(self, **requests):
+        """The thread of each request, given as `name=(mock, what it returns)`."""
+        threads = {}
+
+        def record(name, value):
+            def call(*args, **kwargs):
+                threads[name] = threading.get_ident()
+                return value
+
+            return call
+
+        for name, (request, value) in requests.items():
+            request.side_effect = record(name, value)
+        return threads
+
+    def test_an_async_calls_requests_stay_off_the_event_loop(self):
+        anchor = self._on_laptop()
+        threads = self._record_threads(
+            create=(anchor.create, None),
+            status=(anchor.client.runs_v1.create_run_status, None),
+            init=(self.init, self.run),
+            inputs=(self.run.log_inputs, None),
+            outputs=(self.run.log_outputs, None),
+            flush=(self.run._wait, None),
+        )
+        assert asyncio.run(hold(1)) == 2
+        assert len(threads) == 6
+        assert threading.get_ident() not in threads.values()
 
     def test_values_that_dont_encode_arent_logged(self):
         self._on_laptop()
@@ -743,6 +831,12 @@ class TestRemote(BaseTestCase):
                 assert driver(0) == 0
                 with pytest.raises(OfflineError):
                     driver(1)
+                with (
+                    mock.patch("polyaxon._functions.op.in_threads") as in_threads,
+                    pytest.raises(OfflineError),
+                ):
+                    asyncio.run(fetch(1))
+                in_threads.assert_not_called()
         self.client_cls.assert_not_called()
         self.init.assert_not_called()
 
@@ -1211,3 +1305,127 @@ class TestRemote(BaseTestCase):
             with pytest.raises(ApiException):
                 mounted.remote(1)
         self.client.client.runs_v1.create_run_status.assert_not_called()
+
+    def _run_aio(self, call):
+        # No wait between two polls
+        with mock.patch.object(settings.CLIENT_CONFIG, "watch_interval", 0):
+            return asyncio.run(call)
+
+    def test_aio_remote_returns_the_value_or_raises(self):
+        for function in (add, fetch):
+            self._finish(V1Statuses.SUCCEEDED, {"result": 3})
+            assert self._run_aio(function.aio.remote(1)) == 3
+            self._finish(V1Statuses.FAILED, None, _failure("ValueError: bad"))
+            with pytest.raises(InvocationFailed) as e:
+                self._run_aio(function.aio.remote(1))
+            assert e.value.remote_type == "ValueError"
+        assert self.client.create.call_count == 4
+
+    def test_aio_submit_then_attach(self):
+        self._finish(V1Statuses.SUCCEEDED, {"result": 3})
+
+        async def main():
+            invocation = await add.aio.submit(1, b=2)
+            assert isinstance(invocation, AsyncInvocation)
+            assert invocation.uuid == "uuid1"
+            assert invocation.client is self.client
+            self.client.get_statuses.assert_not_called()
+            assert await invocation.status() == V1Statuses.RUNNING
+            assert await invocation.wait() == V1Statuses.SUCCEEDED
+            # Waiting reads no outputs
+            self.client.refresh_data.assert_not_called()
+            await invocation.cancel()
+            self.client.stop.assert_called_once_with()
+
+            self.client.get_statuses.side_effect = [(V1Statuses.RUNNING, [])]
+            with pytest.raises(WaitTimeout):
+                await invocation.result(timeout=0)
+            self._finish(V1Statuses.SUCCEEDED, {"result": 3})
+            assert await add.aio.attach("uuid1").result() == 3
+
+        self._run_aio(main())
+        self.client.create.assert_called_once()
+
+    def test_aio_requests_stay_off_the_event_loop(self):
+        threads = self._record_threads(
+            create=(self.client.create, None),
+            status=(self.client.get_statuses, (V1Statuses.SUCCEEDED, [])),
+            outputs=(self.client.refresh_data, None),
+            stop=(self.client.stop, None),
+        )
+
+        async def main():
+            invocation = await add.aio.submit(1)
+            await invocation.result()
+            await invocation.cancel()
+
+        asyncio.run(main())
+        assert len(threads) == 4
+        assert threading.get_ident() not in threads.values()
+
+    def test_aio_awaits_an_invocation_argument_once(self):
+        for wrap in (Invocation, lambda *args: AsyncInvocation(Invocation(*args))):
+            upstream = mock.MagicMock(run_uuid="upstream1")
+            upstream.get_statuses.return_value = (V1Statuses.SUCCEEDED, [])
+            upstream.run_data = SimpleNamespace(outputs={"result": 2})
+            asyncio.run(add.aio.submit(1, b=wrap(upstream, "add")))
+            upstream.get_statuses.assert_called_once_with()
+            upstream.refresh_data.assert_called_once_with()
+            params = self.client.create.call_args.kwargs["content"].params
+            assert params["b"].to_dict() == {
+                "ref": "runs.upstream1",
+                "value": "outputs.result",
+                "verbatim": True,
+            }
+
+    def test_concurrent_aio_calls_share_a_pods_pipeline(self):
+        get_run = self._in_pod()
+        get_run.return_value = SimpleNamespace(name="train", pipeline=None)
+
+        async def main():
+            return await asyncio.gather(*(add.aio.remote(i) for i in range(4)))
+
+        assert asyncio.run(main()) == [3] * 4
+        get_run.assert_called_once()
+        assert self._pipelines() == ["parent1"] * 4
+
+    def test_a_cancelled_submission_stays_in_its_pipeline(self):
+        anchor = self._on_laptop()
+        submitting, ended = threading.Event(), threading.Event()
+
+        def get_client():
+            submitting.set()
+            ended.wait(10)
+            return self.client
+
+        async def main():
+            task = asyncio.ensure_future(relay(1))
+            await _until(submitting.is_set)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            ended.set()
+
+        with mock.patch("polyaxon._functions.operation.get_client", get_client):
+            asyncio.run(main())
+        assert self._statuses(anchor) == [V1Statuses.RUNNING, V1Statuses.STOPPED]
+        # The pipeline ended first: the call doesn't run on its own
+        self.client.create.assert_not_called()
+
+    def test_aio_uploads_mounts_then_approves(self):
+        mounted = self._mount()
+        with mock.patch(
+            "polyaxon._functions.runs.upload_path", return_value=None
+        ) as upload:
+            assert asyncio.run(mounted.aio.remote(1, b=2)) == 3
+        upload.assert_called_once()
+        self.client.approve.assert_called_once()
+
+        mounted = self._mount()
+        with mock.patch(
+            "polyaxon._functions.runs.upload_path",
+            return_value=("UploadEmpty", "Upload is empty"),
+        ):
+            with pytest.raises(SourceError, match="Upload is empty"):
+                asyncio.run(mounted.aio.remote(1))
+        self.client.approve.assert_called_once()

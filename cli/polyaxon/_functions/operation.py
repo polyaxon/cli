@@ -18,7 +18,11 @@ from polyaxon._functions.exceptions import (
     OfflineError,
     SourceError,
 )
-from polyaxon._functions.pipeline import get_pipeline
+from polyaxon._functions.pipeline import (
+    LocalPipeline,
+    get_local_pipeline,
+    get_pipeline,
+)
 from polyaxon._functions.runs import (
     get_client,
     get_reason,
@@ -120,6 +124,9 @@ class Invocation:
         `timeout=0` checks once: `WaitTimeout` if the run isn't done.
         """
         status, conditions = wait_for_done(self._client, timeout)
+        return self._read_result(status, conditions)
+
+    def _read_result(self, status: str, conditions: List[V1StatusCondition]) -> Any:
         outputs = None
         # Failures decode from the status alone; a failed refresh can't hide them.
         if LifeCycle.succeeded(status):
@@ -161,6 +168,9 @@ class Operation:
 
     def submit(self) -> Invocation:
         """Submit the run and return once it's accepted and its code uploaded."""
+        return self._submit(get_local_pipeline())
+
+    def _submit(self, local: Optional[LocalPipeline]) -> Invocation:
         ref = _importing_ref
         if ref:
             raise DefinitionError(
@@ -177,7 +187,7 @@ class Operation:
             # A call runs once; `polyaxon run -f` starts the schedule
             content.component.schedule = None
         mounts = self._operation.component.get_resolved_mount()
-        pipeline, upstream = get_pipeline(client)
+        pipeline, upstream = get_pipeline(client, local)
         if mounts and not pipeline:
             if settings.CLIENT_CONFIG.is_managed:
                 raise SourceError(

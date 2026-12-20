@@ -13,6 +13,7 @@ from polyaxon._functions.types import INLINE_LIMIT
 from polyaxon._utils.test_utils import BaseTestCase
 from polyaxon.functions import (
     ArgumentError,
+    AsyncInvocation,
     DefinitionError,
     Invocation,
     InvocationFailed,
@@ -537,6 +538,31 @@ class TestBind(BaseTestCase):
     def test_failed_invocation_argument_raises(self):
         with pytest.raises(InvocationFailed):
             train.bind("s3://x", epochs=_invocation(status=V1Statuses.FAILED))
+
+    def test_a_bad_argument_raises_before_waiting(self):
+        invocation = _invocation()
+        with pytest.raises(ArgumentError) as e:
+            typed.bind(invocation, "n", mode="medium")
+        assert e.value.param == "mode"
+        invocation.client.get_statuses.assert_not_called()
+
+    def test_an_async_invocation_argument_needs_aio(self):
+        pending = _invocation()
+        with pytest.raises(ArgumentError, match="aio.remote") as e:
+            train.bind("s3://x", lr=pending, epochs=AsyncInvocation(_invocation()))
+        assert e.value.param == "epochs"
+        pending.client.get_statuses.assert_not_called()
+
+    def test_a_bad_result_raises_before_waiting_for_the_next(self):
+        for submit in (
+            train.bind,
+            lambda *args, **kwargs: asyncio.run(train.aio.submit(*args, **kwargs)),
+        ):
+            pending = _invocation()
+            with pytest.raises(ArgumentError) as e:
+                submit("s3://x", lr=_invocation(result="fast"), epochs=pending)
+            assert e.value.param == "lr"
+            pending.client.get_statuses.assert_not_called()
 
     def test_inline_limit(self):
         # The arguments are stored together, so the limit is on their sum

@@ -25,32 +25,50 @@ def _is_retryable(error: PolyaxonClientException) -> bool:
     return isinstance(cause, ApiException) and cause.status in RETRYABLE_STATUSES
 
 
+class Wait:
+    """A wait for a run's terminal status; the caller sleeps between the polls."""
+
+    def __init__(self, client: RunClient, timeout: Optional[float]):
+        self._client = client
+        self._deadline = None if timeout is None else time.monotonic() + timeout
+        self.status: Optional[str] = None
+        self.conditions: List[V1StatusCondition] = []
+
+    def poll(self) -> Optional[float]:
+        """Returns how long to sleep before the next poll, never past the deadline,
+        or `None` once the run is done."""
+        try:
+            status, conditions = self._client.get_statuses()
+            self.status, self.conditions = status, list(conditions or [])
+        except PolyaxonClientException as e:
+            if not _is_retryable(e):
+                raise
+        if self.status and LifeCycle.is_done(self.status):
+            return None
+        interval = settings.CLIENT_CONFIG.watch_interval
+        if self._deadline is None:
+            return interval
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise WaitTimeout(
+                "Stopped waiting for run `{}` (last status `{}`); it keeps "
+                "running.".format(self._client.run_uuid, get_enum_value(self.status)),
+                run_uuid=self._client.run_uuid,
+                status=self.status,
+            )
+        return min(interval, remaining)
+
+
 def wait_for_done(
     client: RunClient,
     wait_timeout: Optional[float],
 ) -> Tuple[str, List[V1StatusCondition]]:
-    """Poll until a terminal status without sleeping past the deadline."""
-    deadline = None if wait_timeout is None else time.monotonic() + wait_timeout
-    status, conditions = None, []
+    """Poll until a terminal status."""
+    wait = Wait(client, wait_timeout)
     while True:
-        try:
-            status, conditions = client.get_statuses()
-        except PolyaxonClientException as e:
-            if not _is_retryable(e):
-                raise
-        if status and LifeCycle.is_done(status):
-            return status, list(conditions or [])
-        interval = settings.CLIENT_CONFIG.watch_interval
-        if deadline is not None:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise WaitTimeout(
-                    "Stopped waiting for run `{}` (last status `{}`); it keeps "
-                    "running.".format(client.run_uuid, get_enum_value(status)),
-                    run_uuid=client.run_uuid,
-                    status=status,
-                )
-            interval = min(interval, remaining)
+        interval = wait.poll()
+        if interval is None:
+            return wait.status, wait.conditions
         time.sleep(interval)
 
 

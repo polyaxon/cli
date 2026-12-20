@@ -1,9 +1,10 @@
+from contextlib import contextmanager
 import copy
 import functools
 import inspect
 import os
 import sys
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from polyaxon import settings
 from polyaxon._constants.globals import DEFAULT_UPLOADS_PATH
@@ -11,10 +12,11 @@ from polyaxon._contexts import paths as ctx_paths
 from polyaxon._flow.component.component import V1Component
 from polyaxon._flow.matrix.mapping import V1Mapping
 from polyaxon._flow.plugins import V1Plugins, is_plugin_enabled
+from polyaxon._functions.aio import Aio, AsyncInvocation, in_threads
 from polyaxon._functions.exceptions import ArgumentError, DefinitionError
 from polyaxon._functions.mapping import get_items, get_results
 from polyaxon._functions.operation import Invocation, Operation
-from polyaxon._functions.pipeline import local_call
+from polyaxon._functions.pipeline import is_recorded, local_call
 from polyaxon._functions.runs import get_client
 from polyaxon._functions.types import (
     EMPTY,
@@ -396,6 +398,14 @@ def _log(log: Callable, values: Dict[str, Any]):
         log(async_req=False, **kept)
 
 
+def _check_arguments_size(values: Dict[str, Any]):
+    # Stored together, in the run's params and inputs
+    try:
+        check_size(values, "arguments")
+    except ValueError as e:
+        raise ArgumentError(str(e)) from e
+
+
 class Op:
     """A function with the component that runs it remotely."""
 
@@ -429,26 +439,35 @@ class Op:
     def concurrency(self) -> Optional[int]:
         return self._concurrency
 
+    @property
+    def aio(self) -> Aio:
+        """The remote calls to use in async code: they don't block its event loop."""
+        return Aio(self)
+
     def __call__(self, *args, **kwargs):
         if inspect.iscoroutinefunction(self._fn):
             return self._call_async(args, kwargs)
-        with local_call(self._component, self._concurrency) as run:
-            if run:
-                _log(run.log_inputs, self._arguments(args, kwargs))
-            value = self._fn(*args, **kwargs)
-            if run:
-                _log(run.log_outputs, {RESULT: value})
+        with self._local_run(args, kwargs) as outputs:
+            value = outputs[RESULT] = self._fn(*args, **kwargs)
             return value
 
     async def _call_async(self, args, kwargs):
-        # As `__call__`: the run lasts until the function returns
+        if not is_recorded():
+            return await self._fn(*args, **kwargs)
+        async with in_threads(self._local_run(args, kwargs)) as outputs:
+            value = outputs[RESULT] = await self._fn(*args, **kwargs)
+            return value
+
+    @contextmanager
+    def _local_run(self, args, kwargs) -> Iterator[Dict[str, Any]]:
+        """A local call's run, until the call returns. Yields the outputs to log."""
+        outputs = {}
         with local_call(self._component, self._concurrency) as run:
             if run:
                 _log(run.log_inputs, self._arguments(args, kwargs))
-            value = await self._fn(*args, **kwargs)
+            yield outputs
             if run:
-                _log(run.log_outputs, {RESULT: value})
-            return value
+                _log(run.log_outputs, outputs)
 
     def _arguments(self, args, kwargs) -> Dict[str, Any]:
         try:
@@ -465,52 +484,71 @@ class Op:
         An `Invocation` argument passes that run's value with a data edge: `bind`
         waits for it and raises unless it succeeded.
         """
-        params = self._get_params(args, kwargs)
-        return Operation(component=self._component, params=params)
+        arguments = self._get_arguments(args, kwargs)
+        for name, value in arguments.items():
+            if isinstance(value, AsyncInvocation):
+                raise ArgumentError(
+                    "`{}` is an `AsyncInvocation`: call `.aio.remote()` or "
+                    "`.aio.submit()` instead.".format(name),
+                    param=name,
+                )
+        # Only `dag` edges gate scheduling: a ref to an unfinished run would compile
+        # against missing outputs.
+        results = {
+            name: self._validate(name, value.result())
+            for name, value in arguments.items()
+            if isinstance(value, Invocation)
+        }
+        return self._get_operation(arguments, results)
 
-    def _get_params(self, args, kwargs) -> Dict[str, Dict[str, Any]]:
+    def _get_arguments(self, args, kwargs) -> Dict[str, Any]:
+        """The call's arguments, validated. Invocations are left as they are: their
+        results aren't known yet."""
         try:
             bound = self._signature.bind(*args, **kwargs)
         except TypeError as e:
             raise ArgumentError("`{}`: {}".format(self._fn.__name__, e)) from e
         bound.apply_defaults()
+        return {
+            name: value
+            if isinstance(value, (Invocation, AsyncInvocation))
+            else self._validate(name, value)
+            for name, value in bound.arguments.items()
+        }
 
+    def _validate(self, name: str, value: Any) -> Any:
+        default = self._signature.parameters[name].default
+        if value is None and default not in (EMPTY, None):
+            raise ArgumentError(
+                "`{}`: the platform replaces `None` with the default `{!r}`.".format(
+                    name, default
+                ),
+                param=name,
+            )
+        try:
+            value = self._inputs[name].validate_value(value)
+            check_json(value, name)
+        except Exception as e:
+            raise ArgumentError(str(e), param=name) from e
+        return value
+
+    def _get_operation(
+        self, arguments: Dict[str, Any], results: Dict[str, Any]
+    ) -> Operation:
+        """`results` has the validated result of each argument that's an invocation."""
+        _check_arguments_size({**arguments, **results})
         params = {}
-        values = {}
-        for name, value in bound.arguments.items():
-            invocation = value if isinstance(value, Invocation) else None
-            if invocation:
-                # Only `dag` edges gate scheduling: a ref to an unfinished run
-                # would compile against missing outputs.
-                value = invocation.result()
-            default = self._signature.parameters[name].default
-            if value is None and default not in (EMPTY, None):
-                raise ArgumentError(
-                    "`{}`: the platform replaces `None` with the default "
-                    "`{!r}`.".format(name, default),
-                    param=name,
-                )
-            try:
-                value = self._inputs[name].validate_value(value)
-                check_json(value, name)
-            except Exception as e:
-                raise ArgumentError(str(e), param=name) from e
-            values[name] = value
-            if invocation:
+        for name, value in arguments.items():
+            if name in results:
                 # The server fills it from the run's output and links the runs
                 params[name] = {
-                    "ref": "runs.{}".format(invocation.uuid),
+                    "ref": "runs.{}".format(value.uuid),
                     "value": "outputs.{}".format(RESULT),
                     "verbatim": True,
                 }
             else:
                 params[name] = {"value": value, "verbatim": True}
-        # Stored together, in the run's params and inputs
-        try:
-            check_size(values, "arguments")
-        except ValueError as e:
-            raise ArgumentError(str(e)) from e
-        return params
+        return Operation(component=self._component, params=params)
 
     def remote(self, *args, **kwargs) -> Any:
         """Runs remotely and returns the value: `op.bind(*args, **kwargs).remote()`."""
@@ -540,16 +578,15 @@ class Op:
             )
         values = []
         for args in get_items(iterables):
-            if any(isinstance(arg, Invocation) for arg in args):
+            if any(isinstance(arg, (Invocation, AsyncInvocation)) for arg in args):
                 raise ArgumentError(
-                    "`map` takes values: pass `invocation.result()`, not an "
-                    "`Invocation`."
+                    "`map` takes values: pass the invocation's `result()`, not the "
+                    "invocation."
                 )
-            params = self._get_params(args, {})
+            arguments = self._get_arguments(args, {})
+            _check_arguments_size(arguments)
             # Its own copy: the caller can reuse the object for the next item
-            values.append(
-                copy.deepcopy({name: param["value"] for name, param in params.items()})
-            )
+            values.append(copy.deepcopy(arguments))
         if not values:
             return []
         mapping = V1Mapping(values=values, concurrency=concurrency, verbatim=True)
