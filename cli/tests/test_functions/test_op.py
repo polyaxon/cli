@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 import os
 import pytest
 import tempfile
@@ -20,6 +21,9 @@ from polyaxon.functions import (
 )
 from polyaxon.k8s import V1Container
 from polyaxon.schemas import (
+    V1CronSchedule,
+    V1DateTimeSchedule,
+    V1IntervalSchedule,
     V1Mount,
     V1Plugins,
     V1StatusCondition,
@@ -182,7 +186,7 @@ class TestOpDefinition(BaseTestCase):
             ({"params": {"a": {"value": 1}}}, "sets params itself"),
             ({"hub_ref": "other"}, "sets hub_ref itself"),
             ({"pathRef": "other.yaml"}, "sets path_ref itself"),
-            ({"schedule": {"kind": "interval", "frequency": 60}}, "support schedule"),
+            ({"schedule": {"kind": "cron"}}, "Invalid `@op` fields"),
             ({"matrix": {"kind": "grid", "params": {}}}, "support matrix"),
             (
                 {"mount": [CODE_MOUNT], "plugins": {"collectArtifacts": False}},
@@ -226,6 +230,16 @@ class TestOpDefinition(BaseTestCase):
         ]:
             with pytest.raises(DefinitionError, match=message):
                 op(plain, **fields)
+
+    def test_schedule(self):
+        for schedule in (
+            V1CronSchedule(cron="0 0 * * *"),
+            V1IntervalSchedule(frequency=timedelta(hours=1)),
+            V1DateTimeSchedule(start_at=datetime(2030, 1, 1)),
+        ):
+            for value in (schedule, schedule.to_dict()):
+                scheduled = op(plain, schedule=value)
+                assert scheduled.component.schedule.to_dict() == schedule.to_dict()
 
     def test_concurrency(self):
         fan = op(plain, concurrency=4)

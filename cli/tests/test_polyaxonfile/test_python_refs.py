@@ -8,7 +8,7 @@ import textwrap
 
 from polyaxon._config.spec import ConfigSpec
 from polyaxon._functions.op import SCRIPT_MODULE
-from polyaxon._polyaxonfile import read_polyaxonfile
+from polyaxon._polyaxonfile import OperationSpecification, read_polyaxonfile
 from polyaxon._polyaxonfile.check import check_polyaxonfile, collect_references
 from polyaxon._polyaxonfile.python import parse_python_ref, read_python_ref
 from polyaxon._utils.test_utils import BaseTestCase
@@ -57,6 +57,17 @@ FILES = {
 
 
         best = score
+    """,
+    "scheduled.py": """
+        from polyaxon.functions import op
+
+
+        @op(image="img", schedule={"kind": "cron", "cron": "0 0 * * *"})
+        def nightly(epochs: int = 3) -> int:
+            raise RuntimeError("must not run")
+
+
+        bound = nightly.bind(epochs=5)
     """,
     "with_main.py": """
         from polyaxon.functions import op
@@ -270,6 +281,15 @@ class TestPythonRefs(BaseTestCase):
         )
 
         assert specification.component.run.container.image == "x"
+
+    def test_check_keeps_an_op_schedule(self):
+        for name in ("nightly", "bound"):
+            operation = check_polyaxonfile(
+                polyaxonfile=["scheduled.py:" + name], is_cli=False, verbose=False
+            )
+            compiled = OperationSpecification.compile_operation(operation)
+
+            assert compiled.schedule.to_dict() == {"kind": "cron", "cron": "0 0 * * *"}
 
     def test_check_refuses_a_python_overlay(self):
         with self.assertRaises(PolyaxonfileError):

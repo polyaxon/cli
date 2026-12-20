@@ -172,6 +172,10 @@ class Operation:
                 "Remote calls need the API; offline and NO_OP modes don't run anything."
             )
         client = get_client()
+        content = self.operation
+        if content.component.schedule:
+            # A call runs once; `polyaxon run -f` starts the schedule
+            content.component.schedule = None
         mounts = self._operation.component.get_resolved_mount()
         pipeline, upstream = get_pipeline(client)
         if mounts and not pipeline:
@@ -184,7 +188,7 @@ class Operation:
                     run_uuid=None,
                 )
             client.create(
-                content=self.operation,
+                content=content,
                 pending=V1RunPending.UPLOAD,
             )
             # As `polyaxon run`: with `build`, the run waits on a builder that takes
@@ -205,7 +209,7 @@ class Operation:
                 )
             # In a pipeline, its mounts pick from the pipeline's upload
             client.create(
-                content=self.operation,
+                content=content,
                 pipeline=pipeline,
                 upstream=upstream,
             )

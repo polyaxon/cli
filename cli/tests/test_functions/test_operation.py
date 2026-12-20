@@ -12,6 +12,7 @@ from polyaxon._constants.metadata import META_CONCURRENCY
 from polyaxon._flow.run.enums import V1RunPending
 from polyaxon._functions.operation import worker_import
 from polyaxon._functions.pipeline import LocalPipeline, local_call
+from polyaxon._polyaxonfile import OperationSpecification
 from polyaxon._schemas.lifecycle import V1StatusCondition, V1Statuses
 from polyaxon._utils.test_utils import BaseTestCase
 from polyaxon.exceptions import ApiException, PolyaxonClientException
@@ -30,6 +31,7 @@ from polyaxon.functions import (
     WaitTimeout,
     op,
 )
+from polyaxon.schemas import V1CronSchedule
 from tests.test_functions.utils import CODE_MOUNT, CODE_ROOT
 from traceml import tracking
 
@@ -319,6 +321,24 @@ class TestRemote(BaseTestCase):
         )
         # Succeeded runs' values come with the list
         assert self.client.get_statuses.call_count == 2
+
+    def test_calls_ignore_the_schedule(self):
+        schedule = V1CronSchedule(cron="0 0 * * *")
+        nightly = op(add.fn, image="img", schedule=schedule)
+        bound = nightly.bind(1)
+        bound.submit()
+        self._finish(V1Statuses.SUCCEEDED, {"result": 2})
+        assert nightly.remote(1) == 2
+        self._finish(V1Statuses.SUCCEEDED)
+        self._map_runs((V1Statuses.SUCCEEDED, {"result": 2}))
+        assert nightly.map([1]) == [2]
+
+        assert self.client.create.call_count == 3
+        for call in self.client.create.call_args_list:
+            compiled = OperationSpecification.compile_operation(call.kwargs["content"])
+            assert compiled.schedule is None
+        # The bound call keeps it, for `polyaxon run -f file.py:name`
+        assert bound.operation.component.schedule == schedule
 
     def test_map_passes_a_single_iterables_items_whole(self):
         self._finish(V1Statuses.SUCCEEDED)
@@ -1042,6 +1062,16 @@ class TestRemote(BaseTestCase):
         ) as upload:
             assert mounted.remote(1) == 3
         assert upload.call_args.kwargs["symlink_mode"] == "resolve-safe"
+
+    def test_uploading_calls_ignore_the_schedule(self):
+        mounted = self._mount(schedule=V1CronSchedule(cron="0 0 * * *"))
+        with mock.patch("polyaxon._functions.runs.upload_path", return_value=None):
+            assert mounted.remote(1) == 3
+        kwargs = self.client.create.call_args.kwargs
+        assert kwargs["pending"] == V1RunPending.UPLOAD
+        compiled = OperationSpecification.compile_operation(kwargs["content"])
+        assert compiled.schedule is None
+        assert compiled.mount
 
     def test_a_build_uploads_to_the_builder(self):
         mounted = self._mount(build={"hubRef": "kaniko", "connection": "registry"})

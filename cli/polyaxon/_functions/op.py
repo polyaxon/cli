@@ -54,8 +54,8 @@ _FIELD_NAMES = {
 }
 # Each of these makes a service, which `@op` doesn't support yet.
 SERVICE_FIELDS = {"ports", "service"}
-# `schedule` and `matrix` make a controller run that `.remote()` would wait on.
-UNSUPPORTED_FIELDS = {"schedule", "matrix"}
+# `matrix` makes a controller run that `.remote()` would wait on.
+UNSUPPORTED_FIELDS = {"matrix"}
 _REJECTED_PARAMS = {
     inspect.Parameter.VAR_POSITIONAL: "*args",
     inspect.Parameter.VAR_KEYWORD: "**kwargs",
