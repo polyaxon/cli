@@ -74,8 +74,13 @@ async def hold(n: int, event: Any = None) -> int:
 
 
 @op(image="img")
-async def relay(n: int) -> int:
-    return await add.aio.remote(n)
+async def relay(n: int, catch: bool = False) -> int:
+    try:
+        return await add.aio.remote(n)
+    except asyncio.CancelledError:
+        if catch:
+            return 0
+        raise
 
 
 async def _until(condition):
@@ -764,10 +769,11 @@ class TestRemote(BaseTestCase):
             async def main():
                 task = asyncio.ensure_future(hold(1))
                 await _until(blocked.is_set)
-                task.cancel()
-                # The call waits for the request
-                await asyncio.sleep(0)
-                assert not task.done()
+                # The call waits for the request, even if it's cancelled again
+                for _ in range(3):
+                    task.cancel()
+                    await asyncio.sleep(0.01)
+                    assert not task.done()
                 release.set()
                 await task
 
@@ -1149,11 +1155,12 @@ class TestRemote(BaseTestCase):
                 add.submit(1)
                 raise ValueError("bad")
 
-    def test_remote_calls_after_the_last_call_run_standalone(self):
-        # One that read the pipeline before the calls ended
+    def test_a_remote_call_that_joins_an_ended_pipeline_raises(self):
+        # It read the pipeline before the calls ended
         pipeline = LocalPipeline(driver.component)
         pipeline.end(V1Statuses.SUCCEEDED)
-        assert pipeline.join() == (None, None)
+        with pytest.raises(PipelineError, match="succeeded: its pipeline ended"):
+            pipeline.join()
         self.client_cls.assert_not_called()
 
     def test_remote_during_worker_import(self):
@@ -1390,27 +1397,31 @@ class TestRemote(BaseTestCase):
         assert self._pipelines() == ["parent1"] * 4
 
     def test_a_cancelled_submission_stays_in_its_pipeline(self):
-        anchor = self._on_laptop()
-        submitting, ended = threading.Event(), threading.Event()
+        # Also when the op catches the cancellation, as a timeout, and returns
+        for catch, status in [
+            (False, V1Statuses.STOPPED),
+            (True, V1Statuses.SUCCEEDED),
+        ]:
+            anchor = self._on_laptop()
+            submitting, ended = threading.Event(), threading.Event()
 
-        def get_client():
-            submitting.set()
-            ended.wait(10)
-            return self.client
+            def get_client():
+                submitting.set()
+                ended.wait(10)
+                return self.client
 
-        async def main():
-            task = asyncio.ensure_future(relay(1))
-            await _until(submitting.is_set)
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-            ended.set()
+            async def main():
+                task = asyncio.ensure_future(relay(1, catch))
+                await _until(submitting.is_set)
+                task.cancel()
+                await asyncio.wait([task])
+                ended.set()
 
-        with mock.patch("polyaxon._functions.operation.get_client", get_client):
-            asyncio.run(main())
-        assert self._statuses(anchor) == [V1Statuses.RUNNING, V1Statuses.STOPPED]
-        # The pipeline ended first: the call doesn't run on its own
-        self.client.create.assert_not_called()
+            with mock.patch("polyaxon._functions.operation.get_client", get_client):
+                asyncio.run(main())
+            assert self._statuses(anchor) == [V1Statuses.RUNNING, status]
+            # The pipeline ended first: the call doesn't run on its own
+            self.client.create.assert_not_called()
 
     def test_aio_uploads_mounts_then_approves(self):
         mounted = self._mount()

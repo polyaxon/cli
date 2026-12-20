@@ -51,8 +51,8 @@ class PipelineError(InvocationError):
 
     - It didn't start: the remote call created no run, and later ones raise
       the same error.
-    - On a laptop, the first op call failed, which ends it: later remote calls
-      raise this.
+    - On a laptop, it ended: the first op call failed, or the last one returned
+      while the remote call was being submitted.
     - Its end couldn't be recorded: it runs until its anchor is stopped.
     """
 

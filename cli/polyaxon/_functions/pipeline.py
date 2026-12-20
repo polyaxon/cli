@@ -185,23 +185,21 @@ class LocalPipeline(Pipeline):
 
     def end(self, status: str, strict: bool = False):
         """Ends the anchor, once; the server then stops the pipeline's unfinished
-        runs. After a failure, later remote calls raise; else they're standalone.
+        runs. Remote calls that join it later raise.
 
         `strict` raises if the anchor's status can't be written. Pass it only
         when no other error is already on its way to the caller.
         """
         with self._lock:
-            if status != V1Statuses.SUCCEEDED:
-                ended = PipelineError(
-                    "`{}` {}: its pipeline ended.".format(
-                        self._component.name, get_enum_value(status)
-                    ),
-                    run_uuid=self._anchor.run_uuid if self._anchor else None,
-                    status=status,
-                )
-                self._error = self._error or ended
-                self._anchor_error = self._anchor_error or ended
-            self._result = (None, None)
+            ended = PipelineError(
+                "`{}` {}: its pipeline ended.".format(
+                    self._component.name, get_enum_value(status)
+                ),
+                run_uuid=self._anchor.run_uuid if self._anchor else None,
+                status=status,
+            )
+            self._error = self._error or ended
+            self._anchor_error = self._anchor_error or ended
             anchor, self._anchor = self._anchor, None
             if not anchor:
                 return

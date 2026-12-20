@@ -12,13 +12,22 @@ if TYPE_CHECKING:
     from polyaxon._functions.op import Op
 
 
+async def _wait_for_thread(call: asyncio.Future):
+    """Waits for it even if the caller is cancelled again."""
+    while not call.done():
+        try:
+            await asyncio.wait([call])
+        except asyncio.CancelledError:
+            pass
+
+
 async def _finish_in_thread(fn: Callable, *args) -> Any:
     """Runs a blocking call in a thread; a cancelled caller still waits for it."""
     call = asyncio.get_running_loop().run_in_executor(None, fn, *args)
     try:
         return await asyncio.shield(call)
     except asyncio.CancelledError:
-        await asyncio.wait([call])
+        await _wait_for_thread(call)
         raise
 
 
@@ -36,7 +45,7 @@ async def in_threads(manager: ContextManager) -> AsyncIterator[Any]:
         raise
     except BaseException as e:
         # If it was cancelled while entering, there's nothing to exit until then
-        await asyncio.wait([entering])
+        await _wait_for_thread(entering)
         if not entering.exception():
             await _finish_in_thread(manager.__exit__, type(e), e, e.__traceback__)
         raise
