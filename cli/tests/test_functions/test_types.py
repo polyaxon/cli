@@ -134,8 +134,14 @@ class TestInputsOutputs(BaseTestCase):
             get_input(_param("x", "abc"), int)
         with pytest.raises(DefinitionError, match="Invalid input/output `globals`"):
             get_input(_param("globals"), str)
-        with pytest.raises(DefinitionError, match="`Artifact` argument"):
-            get_input(_param("model"), Artifact)
+        with pytest.raises(DefinitionError, match="Invalid default"):
+            get_input(_param("model", Artifact("model.pt")), Artifact)
+
+    def test_artifact_input(self):
+        io = get_input(_param("model"), Artifact)
+        assert io.to_dict() == {"name": "model", "type": "artifacts", "toInit": True}
+        io = get_input(_param("model", None), Artifact)
+        assert (io.to_init, io.is_optional, io.value) == (True, True, None)
 
     def test_outputs(self):
         for hint in (EMPTY, None, type(None)):

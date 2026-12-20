@@ -12,7 +12,12 @@ from click.testing import CliRunner
 
 from polyaxon import settings
 from polyaxon._cli.services.fn import fn
-from polyaxon._functions.exceptions import DefinitionError, SerializationError
+from polyaxon._contexts import paths as ctx_paths
+from polyaxon._functions.exceptions import (
+    ArgumentError,
+    DefinitionError,
+    SerializationError,
+)
 from polyaxon._functions.types import INLINE_LIMIT
 from polyaxon._functions.worker import (
     AUTH_ERROR,
@@ -30,6 +35,7 @@ from traceml.artifacts import V1ArtifactKind
 
 JOBS = """
 import asyncio
+from typing import Optional
 
 from polyaxon.functions import Artifact, op
 
@@ -37,6 +43,15 @@ from polyaxon.functions import Artifact, op
 @op(image="img")
 def save(path: str) -> Artifact:
     return Artifact(path)
+
+
+@op(image="img")
+def read(model: Artifact, base: Optional[Artifact] = None) -> dict:
+    return {"path": model.path, "base": base and base.path}
+
+
+def forward(model: Artifact) -> Artifact:
+    return model
 
 
 @op(image="img")
@@ -414,7 +429,7 @@ class TestRunWorker(WorkspaceTestCase):
         self.client.get_outputs_path.assert_not_called()
 
     def test_links_in_the_runs_folder(self):
-        # The sidecar uploads a linked file, but doesn't enter a linked folder
+        # The sidecar doesn't enter a linked folder
         uploads = os.path.join(self._run_folder(), "uploads")
         _write_files(uploads, [("ckpt-5/a.pt", "a"), ("blobs/9f3c", "b")])
         os.symlink("ckpt-5", os.path.join(uploads, "latest"))
@@ -422,7 +437,7 @@ class TestRunWorker(WorkspaceTestCase):
         for path, result in [
             ("latest", {"dirs": ["uuid1/uploads/ckpt-5"]}),
             ("latest/a.pt", {"files": ["uuid1/uploads/ckpt-5/a.pt"]}),
-            ("b.pt", {"files": ["uuid1/uploads/b.pt"]}),
+            ("b.pt", {"files": ["uuid1/uploads/blobs/9f3c"]}),
         ]:
             assert self._save(os.path.join(uploads, path)) == result
 
@@ -437,6 +452,59 @@ class TestRunWorker(WorkspaceTestCase):
         with pytest.raises(SerializationError, match="-> Artifact"):
             self._save("fnpkg")
         self.client.log_artifact_ref.assert_not_called()
+        self.client.log_outputs.assert_not_called()
+
+    def _downloads(self, *paths):
+        """What the init containers left for the function."""
+        root = os.path.join(os.getcwd(), "artifacts")
+        patcher = mock.patch.object(ctx_paths, "CONTEXT_MOUNT_ARTIFACTS", root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        _write_files(root, [(path, "weights") for path in paths])
+        return root
+
+    def test_artifact_arguments(self):
+        root = self._downloads("up1/outputs/model.pt", "my/model.pt")
+        # A folder that a run returned empty
+        os.makedirs(os.path.join(root, "up2/outputs/model"))
+        file = {"files": ["up1/outputs/model.pt"]}
+        folder = {"dirs": ["up2/outputs/model"]}
+        # From YAML: `[from, to]`
+        moved = {"files": [["up3/outputs/model.pt", "my/model.pt"]]}
+        for inputs, base in [
+            ({"model": file}, None),
+            ({"model": file, "base": None}, None),
+            ({"model": file, "base": folder}, root + "/up2/outputs/model"),
+            ({"model": file, "base": moved}, root + "/my/model.pt"),
+        ]:
+            self.client.log_outputs.reset_mock()
+            self.client.run_data.inputs = inputs
+            run_worker("fnpkg.jobs:read")
+            assert self._published()[0]["result"] == {
+                "path": root + "/up1/outputs/model.pt",
+                "base": base,
+            }
+
+    def test_a_returned_argument_stays_where_its_stored(self):
+        self._downloads("up1/outputs/model.pt")
+        self._declare_result(type="artifacts")
+        self.client.run_data.inputs = {"model": {"files": ["up1/outputs/model.pt"]}}
+        run_worker("fnpkg.jobs:forward")
+        assert self._published()[0]["result"] == {"files": ["up1/outputs/model.pt"]}
+        self.client.get_outputs_path.assert_not_called()
+        self.client.log_artifact_ref.assert_not_called()
+
+    def test_artifact_arguments_that_cant_be_read(self):
+        self._downloads()
+        for value, message in [
+            ({"files": ["up1/outputs/a.pt"]}, "run `up1` has no files at `outputs/a"),
+            ({"files": [["up1/b.pt", "my/b.pt"]]}, "run `up1` has no files at `b.pt`"),
+            ({"files": ["up1/a.pt", "up1/b.pt"]}, "takes one file or folder"),
+            ("up1/a.pt", "takes one file or folder"),
+        ]:
+            self.client.run_data.inputs = {"model": value}
+            with pytest.raises(ArgumentError, match=message):
+                run_worker("fnpkg.jobs:read")
         self.client.log_outputs.assert_not_called()
 
     def test_top_level_remote_is_blocked(self):

@@ -151,11 +151,10 @@ def _build_io(**kwargs) -> V1IO:
 
 def get_input(param: inspect.Parameter, hint: Any) -> V1IO:
     io_type, is_optional, options = resolve_annotation(param.name, hint)
-    if io_type == ARTIFACTS:
-        raise DefinitionError(
-            "`{}`: an `Artifact` argument isn't supported yet.".format(param.name)
-        )
     kwargs: Dict[str, Any] = {"name": param.name, "type": io_type}
+    if io_type == ARTIFACTS:
+        # Downloaded before the function starts
+        kwargs["to_init"] = True
     if options:
         kwargs["validation"] = {"options": options}
     if param.default is not EMPTY:

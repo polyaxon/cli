@@ -11,13 +11,21 @@ from typing import Any, Callable, Dict, List, Optional
 from polyaxon import settings
 from polyaxon._client.run import RunClient
 from polyaxon._constants.metadata import META_CONCURRENCY
+from polyaxon._contexts import paths as ctx_paths
 from polyaxon._env_vars.getters.run import get_run_info
 from polyaxon._flow.io.io import V1IO
 from polyaxon._functions.artifact import Artifact
-from polyaxon._functions.exceptions import SerializationError
+from polyaxon._functions.exceptions import ArgumentError, SerializationError
 from polyaxon._functions.op import SCRIPT_MODULE, Op
 from polyaxon._functions.operation import worker_import
-from polyaxon._functions.types import RESULT, check_json, check_size
+from polyaxon._functions.types import (
+    EMPTY,
+    RESULT,
+    check_json,
+    check_size,
+    get_hints,
+    resolve_annotation,
+)
 from polyaxon.exceptions import (
     ApiException,
     PolyaxonContainerException,
@@ -147,17 +155,17 @@ def save_artifact(
                 RESULT
             )
         )
+    if artifact._stored:
+        # An argument of the function: another run stored it
+        return artifact._stored
     path = os.path.abspath(artifact.path)
     if not os.path.exists(path):
         raise SerializationError(
             "`{}`: `{}` doesn't exist.".format(RESULT, artifact.path)
         )
     name, is_dir = os.path.basename(path), os.path.isdir(path)
-    # The sidecar uploads a linked file, but doesn't enter a linked folder
-    if is_dir:
-        path = os.path.realpath(path)
-    else:
-        path = os.path.join(os.path.realpath(os.path.dirname(path)), name)
+    # The sidecar doesn't enter a linked folder: publish what the link points to
+    path = os.path.realpath(path)
     root = os.path.realpath(client.get_artifacts_path())
     # The sidecar uploads the run's folder: what's already there isn't copied
     if os.path.commonpath([root, path]) != root:
@@ -178,6 +186,32 @@ def save_artifact(
         rel_path=rel_path,
     )
     return {"dirs" if is_dir else "files": [os.path.join(client.run_uuid, rel_path)]}
+
+
+def load_artifact(name: str, value: Any) -> Artifact:
+    """The argument's local copy, which an init container downloaded."""
+    value = value if isinstance(value, dict) else {}
+    paths = [*(value.get("files") or []), *(value.get("dirs") or [])]
+    if len(paths) != 1:
+        # A CLI or YAML run can pass any `artifacts` value
+        raise ArgumentError(
+            "`{}` takes one file or folder that a run stored.".format(name), param=name
+        )
+    # Those can also set where it lands: `[from, to]`
+    path_from, path_to = (
+        paths[0] if isinstance(paths[0], (list, tuple)) else (paths[0], paths[0])
+    )
+    path = os.path.join(ctx_paths.CONTEXT_MOUNT_ARTIFACTS, path_to)
+    # A failed download doesn't stop the pod
+    if not os.path.exists(path):
+        run_uuid, _, rel_path = path_from.partition("/")
+        raise ArgumentError(
+            "`{}`: run `{}` has no files at `{}`.".format(name, run_uuid, rel_path),
+            param=name,
+        )
+    artifact = Artifact(path)
+    artifact._stored = value
+    return artifact
 
 
 def get_arguments(client: RunClient) -> Dict[str, Any]:
@@ -229,8 +263,14 @@ def run_worker(ref: str):
     ):
         client.log_meta(async_req=False, **{META_CONCURRENCY: concurrency})
     names = inspect.signature(fn).parameters
+    arguments = {k: v for k, v in arguments.items() if k in names}
+    hints = get_hints(fn.fn if isinstance(fn, Op) else fn)
+    for name, value in arguments.items():
+        io_type, _, _ = resolve_annotation(name, hints.get(name, EMPTY))
+        if io_type == ARTIFACTS and value is not None:
+            arguments[name] = load_artifact(name, value)
     output = get_result_io(client)
-    value = fn(**{k: v for k, v in arguments.items() if k in names})
+    value = fn(**arguments)
     if inspect.iscoroutine(value):
         value = asyncio.run(value)
     if isinstance(value, Artifact):

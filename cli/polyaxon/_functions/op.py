@@ -13,6 +13,7 @@ from polyaxon._flow.component.component import V1Component
 from polyaxon._flow.matrix.mapping import V1Mapping
 from polyaxon._flow.plugins import V1Plugins, is_plugin_enabled
 from polyaxon._functions.aio import Aio, AsyncInvocation, in_threads
+from polyaxon._functions.artifact import Artifact
 from polyaxon._functions.exceptions import ArgumentError, DefinitionError
 from polyaxon._functions.mapping import get_items, get_results
 from polyaxon._functions.operation import Invocation, Operation
@@ -533,12 +534,32 @@ class Op:
                 ),
                 param=name,
             )
+        if isinstance(value, Artifact):
+            value = self._get_stored(name, value)
+        io = self._inputs[name]
         try:
-            value = self._inputs[name].validate_value(value)
+            # An artifact's value stays the dict that params store
+            value = io.validate_value(value, parse=io.type != ARTIFACTS)
             check_json(value, name)
         except Exception as e:
             raise ArgumentError(str(e), param=name) from e
         return value
+
+    def _get_stored(self, name: str, artifact: Artifact) -> Dict[str, List[str]]:
+        if self._inputs[name].type != ARTIFACTS:
+            raise ArgumentError(
+                "`{}`: annotate the parameter with `Artifact` to pass one.".format(
+                    name
+                ),
+                param=name,
+            )
+        if not artifact._stored:
+            raise ArgumentError(
+                "`{}`: no run stored `{}`. Return it from a remote function, or "
+                "upload it with `mount`.".format(name, artifact.path),
+                param=name,
+            )
+        return artifact._stored
 
     def _get_operation(
         self, arguments: Dict[str, Any], results: Dict[str, Any]

@@ -10,6 +10,10 @@ from unittest import mock
 from polyaxon import settings
 from polyaxon._functions.op import SCRIPT_MODULE, WORKER_COMMAND, get_ref
 from polyaxon._functions.types import INLINE_LIMIT
+from polyaxon._polyaxonfile import (
+    CompiledOperationSpecification,
+    OperationSpecification,
+)
 from polyaxon._utils.test_utils import BaseTestCase
 from polyaxon.functions import (
     ArgumentError,
@@ -77,6 +81,29 @@ def plain(x: int) -> int:
 
 def save() -> Artifact:
     return Artifact("model.pt")
+
+
+@op(image="img")
+def score(model: Artifact, base: Artifact = None, note: Any = None) -> float:
+    return 1.0
+
+
+STORED = {"files": ["uuid1/outputs/result/model.pt"]}
+
+
+def _artifact():
+    artifact = Artifact("/plx-context/artifacts/uuid1/outputs/result/model.pt")
+    artifact._stored = STORED
+    return artifact
+
+
+def _get_downloads(operation):
+    """The artifacts that the compiled run's init containers download."""
+    compiled = OperationSpecification.compile_operation(operation)
+    compiled.apply_params(operation.params)
+    compiled = CompiledOperationSpecification.apply_operation_contexts(compiled)
+    compiled = CompiledOperationSpecification.apply_run_connections_params(compiled)
+    return [init.artifacts.to_dict() for init in compiled.run.init or []]
 
 
 def with_args(*args):
@@ -260,6 +287,50 @@ class TestOpDefinition(BaseTestCase):
                 op(save, plugins=plugins)
         for plugins in (None, {"collectArtifacts": True}, {"collectLogs": False}):
             assert op(save, plugins=plugins).component.outputs[0].type == "artifacts"
+
+    def test_artifact_arguments(self):
+        operation = score.bind(_artifact()).operation
+        assert operation.params["model"].to_dict() == {
+            "value": STORED,
+            "verbatim": True,
+        }
+        # Nothing to download for `base`, which is omitted
+        assert _get_downloads(operation) == [STORED]
+        assert _get_downloads(score.bind(_artifact(), _artifact()).operation) == [
+            STORED,
+            STORED,
+        ]
+        # The server fills it from the run that returned it
+        operation = score.bind(_invocation(result=STORED)).operation
+        assert operation.params["model"].to_dict() == {
+            "ref": "runs.uuid1",
+            "value": "outputs.result",
+            "verbatim": True,
+        }
+
+    def test_map_over_artifacts(self):
+        with (
+            mock.patch.object(Operation, "submit", autospec=True) as submit,
+            mock.patch("polyaxon._functions.op.get_results"),
+        ):
+            score.map([_artifact(), {"dirs": ["uuid2/outputs/result/model"]}])
+        (operation,) = submit.call_args.args
+        assert [values["model"] for values in operation.operation.matrix.values] == [
+            STORED,
+            {"dirs": ["uuid2/outputs/result/model"]},
+        ]
+
+    def test_rejected_artifact_arguments(self):
+        for submit, param, message in [
+            (lambda: score.bind(Artifact("a.pt")), "model", "no run stored `a.pt`"),
+            (lambda: score.bind("a.pt"), "model", "a.pt"),
+            (lambda: score.bind(_invocation(result="a.pt")), "model", "a.pt"),
+            (lambda: score.bind(_artifact(), note=_artifact()), "note", "annotate"),
+            (lambda: score.bind(_artifact(), note=[_artifact()]), "note", "portable"),
+        ]:
+            with pytest.raises(ArgumentError, match=message) as e:
+                submit()
+            assert e.value.param == param
 
     def test_schedule(self):
         for schedule in (
