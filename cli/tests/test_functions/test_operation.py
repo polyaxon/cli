@@ -1423,6 +1423,36 @@ class TestRemote(BaseTestCase):
             # The pipeline ended first: the call doesn't run on its own
             self.client.create.assert_not_called()
 
+    def test_a_call_awaiting_an_argument_stays_in_its_pipeline(self):
+        self._on_laptop()
+        upstream = mock.MagicMock(run_uuid="upstream1")
+        upstream.run_data = SimpleNamespace(outputs={"result": 2})
+        waiting, ended = threading.Event(), threading.Event()
+
+        def get_statuses():
+            waiting.set()
+            ended.wait(10)
+            return V1Statuses.SUCCEEDED, []
+
+        upstream.get_statuses.side_effect = get_statuses
+
+        async def main():
+            owner = asyncio.ensure_future(hold(1, asyncio.Event()))
+            await _until(self._pipelines)
+            call = asyncio.ensure_future(
+                add.aio.submit(1, b=Invocation(upstream, "add"))
+            )
+            await _until(waiting.is_set)
+            owner.cancel()
+            await asyncio.wait([owner])
+            ended.set()
+            with pytest.raises(PipelineError, match="its pipeline ended"):
+                await call
+
+        asyncio.run(main())
+        # Only the owner's own call
+        assert self._pipelines() == ["anchor1"]
+
     def test_aio_uploads_mounts_then_approves(self):
         mounted = self._mount()
         with mock.patch(

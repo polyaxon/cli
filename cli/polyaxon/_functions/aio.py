@@ -108,6 +108,8 @@ class Aio:
 
     async def submit(self, *args, **kwargs) -> AsyncInvocation:
         """Submits without waiting for the run. A cancelled caller doesn't stop it."""
+        # Picked now: the call that owns it may end during the waits below
+        local = get_local_pipeline()
         arguments = self._op._get_arguments(args, kwargs)
         results = {}
         for name, value in arguments.items():
@@ -116,8 +118,6 @@ class Aio:
             if isinstance(value, AsyncInvocation):
                 results[name] = self._op._validate(name, await value.result())
         operation = self._op._get_operation(arguments, results)
-        # Picked now: the call that owns it may end before the thread starts
-        local = get_local_pipeline()
         return AsyncInvocation(await asyncio.to_thread(operation._submit, local))
 
     async def remote(self, *args, **kwargs) -> Any:
