@@ -2,6 +2,7 @@ from itertools import zip_longest
 from typing import Any, Iterable, Iterator, List, Sequence, Tuple
 
 from polyaxon._client.run import RunClient
+from polyaxon._flow.component.component import V1Component
 from polyaxon._functions.exceptions import ArgumentError, InvocationError, MapError
 from polyaxon._functions.operation import get_result
 from polyaxon._functions.runs import get_client, wait_for_done
@@ -53,9 +54,10 @@ def _list_runs(client: RunClient) -> List[Any]:
 
 
 def get_results(
-    client: RunClient, name: str, count: int, return_exceptions: bool
+    client: RunClient, component: V1Component, count: int, return_exceptions: bool
 ) -> List[Any]:
     """Waits for the map's run, then returns its runs' values in input order."""
+    name = component.name
     status, conditions = wait_for_done(client, None)
     try:
         runs = _list_runs(client)
@@ -76,7 +78,7 @@ def get_results(
     if len(runs) != count:
         # It failed or stopped before it made its runs
         if not LifeCycle.succeeded(status):
-            get_result(name, client.run_uuid, status, conditions, None)
+            get_result(component, client.run_uuid, status, conditions, None)
         raise InvocationError(
             "{} (run `{}`) made {} runs for {} items.".format(
                 name, client.run_uuid, len(runs), count
@@ -89,7 +91,9 @@ def get_results(
     for index, run in enumerate(runs):
         run_conditions = conditions_by_run.get(run.uuid)
         try:
-            value = get_result(name, run.uuid, run.status, run_conditions, run.outputs)
+            value = get_result(
+                component, run.uuid, run.status, run_conditions, run.outputs
+            )
         except InvocationError as e:
             value = errors[index] = e
         results.append(value)

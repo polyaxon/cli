@@ -56,6 +56,11 @@ def save(path: str) -> Artifact:
 
 
 @op(image="img")
+def load(model: Artifact) -> str:
+    return model.path
+
+
+@op(image="img")
 def driver(n: int = 1) -> int:
     for i in range(n):
         add.submit(i)
@@ -231,6 +236,65 @@ class TestRemote(BaseTestCase):
     def test_none_result(self):
         self._finish(V1Statuses.SUCCEEDED, {"result": None})
         assert add.remote(1) is None
+
+    def test_artifact_results(self):
+        stored = {"files": ["uuid0/outputs/result/model.pt"]}
+        self._map_runs((V1Statuses.SUCCEEDED, {"result": stored}))
+        for call in (
+            lambda: save.remote("model.pt"),
+            lambda: save.attach("uuid1").result(),
+            lambda: self._run_aio(save.aio.remote("model.pt")),
+            lambda: save.map(["model.pt"])[0],
+        ):
+            self._finish(V1Statuses.SUCCEEDED, {"result": stored})
+            artifact = call()
+            assert isinstance(artifact, Artifact)
+            # Where it's stored: nothing is downloaded
+            assert artifact.path == "uuid0/outputs/result/model.pt"
+            assert load.bind(artifact).operation.params["model"].value == stored
+        self.client.download_artifact.assert_not_called()
+        # Not declared as one, or no value
+        self._finish(V1Statuses.SUCCEEDED, {"result": stored})
+        assert add.remote(1) == stored
+        self._finish(V1Statuses.SUCCEEDED, {"result": None})
+        assert save.remote("model.pt") is None
+
+    def test_artifact_download(self):
+        for key, name in [
+            ("files", "download_artifact"),
+            ("dirs", "download_artifacts"),
+        ]:
+            for path_to, expected in [("models", "models/uuid0"), (None, None)]:
+                # A cache hit returns the path in the original run
+                stored = {key: ["uuid0/outputs/result/model"]}
+                self._finish(V1Statuses.SUCCEEDED, {"result": stored})
+                artifact = save.remote("model")
+                download = getattr(self.client, name)
+                download.reset_mock()
+                download.return_value = "/local/model"
+                self.client_cls.reset_mock()
+                assert artifact.download(path_to) == "/local/model"
+                self.client_cls.assert_called_once_with(run_uuid="uuid0")
+                download.assert_called_once_with(
+                    path="outputs/result/model", path_to=expected
+                )
+                assert artifact.path == "/local/model"
+                # It's local now, and still stored
+                assert artifact.download() == "/local/model"
+                download.assert_called_once()
+                assert load.bind(artifact).operation.params["model"].value == stored
+
+    def test_download_of_a_whole_run_folder(self):
+        self._finish(V1Statuses.SUCCEEDED, {"result": {"dirs": ["uuid0"]}})
+        save.remote("model").download("models")
+        self.client_cls.assert_called_with(run_uuid="uuid0")
+        self.client.download_artifacts.assert_called_once_with(
+            path="", path_to="models/uuid0"
+        )
+
+    def test_a_local_artifact_isnt_downloaded(self):
+        assert save("model.pt").download("models") == "model.pt"
+        self.client.download_artifact.assert_not_called()
 
     def _failed(self, conditions):
         self._finish(V1Statuses.FAILED, {"result": None}, conditions)
@@ -1384,7 +1448,7 @@ class TestRemote(BaseTestCase):
             upstream = mock.MagicMock(run_uuid="upstream1")
             upstream.get_statuses.return_value = (V1Statuses.SUCCEEDED, [])
             upstream.run_data = SimpleNamespace(outputs={"result": 2})
-            asyncio.run(add.aio.submit(1, b=wrap(upstream, "add")))
+            asyncio.run(add.aio.submit(1, b=wrap(upstream, add.component)))
             upstream.get_statuses.assert_called_once_with()
             upstream.refresh_data.assert_called_once_with()
             params = self.client.create.call_args.kwargs["content"].params
@@ -1449,7 +1513,7 @@ class TestRemote(BaseTestCase):
             owner = asyncio.ensure_future(hold(1, asyncio.Event()))
             await _until(self._pipelines)
             call = asyncio.ensure_future(
-                add.aio.submit(1, b=Invocation(upstream, "add"))
+                add.aio.submit(1, b=Invocation(upstream, add.component))
             )
             await _until(waiting.is_set)
             owner.cancel()

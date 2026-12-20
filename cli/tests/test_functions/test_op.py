@@ -40,12 +40,12 @@ from polyaxon.schemas import (
 from tests.test_functions.utils import CODE_MOUNT, CODE_ROOT
 
 
-def _invocation(status=V1Statuses.SUCCEEDED, result=3):
+def _invocation(status=V1Statuses.SUCCEEDED, result=3, component=None):
     client = mock.MagicMock(run_uuid="uuid1")
     condition = V1StatusCondition.get_condition(type=status, status="True")
     client.get_statuses.return_value = (status, [condition])
     client.run_data = SimpleNamespace(outputs={"result": result})
-    return Invocation(client, "add")
+    return Invocation(client, component or train.component)
 
 
 @op(
@@ -307,7 +307,8 @@ class TestOpDefinition(BaseTestCase):
             STORED,
         ]
         # The server fills it from the run that returned it
-        operation = score.bind(_invocation(result=STORED)).operation
+        saved = _invocation(result=STORED, component=op(save, image="img").component)
+        operation = score.bind(saved).operation
         assert operation.params["model"].to_dict() == {
             "ref": "runs.uuid1",
             "value": "outputs.result",
@@ -328,6 +329,7 @@ class TestOpDefinition(BaseTestCase):
 
     def test_artifact_lists(self):
         other = {"files": ["uuid3/outputs/result/model.pt"]}
+        saved = _invocation(result=STORED, component=op(save, image="img").component)
         for models, value in [
             ([_artifact()], STORED),
             # Artifacts, and the results of remote calls
@@ -337,7 +339,7 @@ class TestOpDefinition(BaseTestCase):
                 {**FOLDER, "files": [*STORED["files"], *other["files"]]},
             ),
             # One run's result is a list of one
-            (_invocation(result=STORED), STORED),
+            (saved, STORED),
         ]:
             operation = compare.bind(models).operation
             if isinstance(models, Invocation):

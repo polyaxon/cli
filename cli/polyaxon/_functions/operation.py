@@ -10,6 +10,7 @@ from polyaxon._flow.component.component import V1Component
 from polyaxon._flow.matrix.mapping import V1Mapping
 from polyaxon._flow.operations.operation import V1Operation
 from polyaxon._flow.run.enums import V1RunPending
+from polyaxon._functions.artifact import Artifact
 from polyaxon._functions.exceptions import (
     DefinitionError,
     InvocationFailed,
@@ -31,6 +32,7 @@ from polyaxon._functions.runs import (
 )
 from polyaxon._functions.types import RESULT
 from polyaxon._schemas.lifecycle import LifeCycle, V1StatusCondition
+from polyaxon.types import ARTIFACTS
 
 
 # The operator ends a failure status with the container's termination message
@@ -65,16 +67,24 @@ def _get_worker_text(conditions: List[V1StatusCondition]) -> Optional[str]:
     return match.group("text").strip() if match else None
 
 
+def _load_result(component: V1Component, outputs: Optional[Dict]) -> Any:
+    value = (outputs or {}).get(RESULT)
+    types = {io.name: io.type for io in component.outputs or []}
+    if value is not None and types.get(RESULT) == ARTIFACTS:
+        return Artifact._from_result(value)
+    return value
+
+
 def get_result(
-    name: str,
+    component: V1Component,
     run_uuid: str,
     status: str,
     conditions: List[V1StatusCondition],
     outputs: Optional[Dict],
 ) -> Any:
     if LifeCycle.succeeded(status):
-        return (outputs or {}).get(RESULT)
-    prefix = "{} (run `{}`) {}".format(name, run_uuid, get_enum_value(status))
+        return _load_result(component, outputs)
+    prefix = "{} (run `{}`) {}".format(component.name, run_uuid, get_enum_value(status))
     text = _get_worker_text(conditions) if LifeCycle.failed(status) else None
     if text:
         match = _REMOTE_TYPE.match(text)
@@ -96,9 +106,9 @@ def get_result(
 class Invocation:
     """A submitted run of a function. Waiting never resubmits it."""
 
-    def __init__(self, client: RunClient, name: str):
+    def __init__(self, client: RunClient, component: V1Component):
         self._client = client
-        self._name = name
+        self._component = component
 
     @property
     def uuid(self) -> str:
@@ -133,7 +143,7 @@ class Invocation:
             self._client.refresh_data()
             outputs = self._client.run_data.outputs
         return get_result(
-            name=self._name,
+            component=self._component,
             run_uuid=self.uuid,
             status=status,
             conditions=conditions,
@@ -145,7 +155,7 @@ class Invocation:
         self._client.stop()
 
     def __repr__(self):
-        return "<Invocation {} {}>".format(self._name, self.uuid)
+        return "<Invocation {} {}>".format(self._component.name, self.uuid)
 
 
 class Operation:
@@ -223,7 +233,7 @@ class Operation:
                 pipeline=pipeline,
                 upstream=upstream,
             )
-        return Invocation(client, self._operation.component.name)
+        return Invocation(client, self._operation.component)
 
     def remote(self, wait_timeout: Optional[float] = None) -> Any:
         """Submits the run, waits for it, and returns the function's value."""

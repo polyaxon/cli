@@ -97,7 +97,8 @@ class AsyncInvocation:
         await asyncio.to_thread(self._invocation.cancel)
 
     def __repr__(self):
-        return "<AsyncInvocation {} {}>".format(self._invocation._name, self.uuid)
+        name = self._invocation._component.name
+        return "<AsyncInvocation {} {}>".format(name, self.uuid)
 
 
 class Aio:

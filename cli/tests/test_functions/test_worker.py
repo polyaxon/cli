@@ -431,9 +431,12 @@ class TestRunWorker(WorkspaceTestCase):
 
     def test_an_artifact_in_the_runs_folder_isnt_copied(self):
         # With `mount`, the function starts in `uploads/`
-        path = os.path.join(self._run_folder(), "uploads", "model.pt")
+        root = self._run_folder()
+        path = os.path.join(root, "uploads", "model.pt")
         _write_files(".", [(path, "weights")])
         assert self._save(path) == {"files": ["uuid1/uploads/model.pt"]}
+        # The whole folder
+        assert self._save(root) == {"dirs": ["uuid1"]}
         self.client.get_outputs_path.assert_not_called()
 
     def test_links_in_the_runs_folder(self):
@@ -517,11 +520,15 @@ class TestRunWorker(WorkspaceTestCase):
             run_worker("fnpkg.jobs:read_all")
 
     def test_a_returned_argument_stays_where_its_stored(self):
-        self._downloads("up1/outputs/model.pt")
+        self._downloads("up1/outputs/model.pt", "my/model.pt")
         self._declare_result(type="artifacts")
-        self.client.run_data.inputs = {"model": {"files": ["up1/outputs/model.pt"]}}
-        run_worker("fnpkg.jobs:forward")
-        assert self._published()[0]["result"] == {"files": ["up1/outputs/model.pt"]}
+        # `[from, to]` only sets where it landed
+        for stored in ["up1/outputs/model.pt", ["up1/outputs/model.pt", "my/model.pt"]]:
+            self.client.log_outputs.reset_mock()
+            self.client.run_data.inputs = {"model": {"files": [stored]}}
+            run_worker("fnpkg.jobs:forward")
+            result = self._published()[0]["result"]
+            assert result == {"files": ["up1/outputs/model.pt"]}
         self.client.get_outputs_path.assert_not_called()
         self.client.log_artifact_ref.assert_not_called()
 

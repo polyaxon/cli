@@ -186,7 +186,9 @@ def save_artifact(
         name=RESULT,
         rel_path=rel_path,
     )
-    return {"dirs" if is_dir else "files": [os.path.join(client.run_uuid, rel_path)]}
+    # The run's folder itself is the run's uuid, not `<uuid>/.`
+    path = os.path.normpath(os.path.join(client.run_uuid, rel_path))
+    return {"dirs" if is_dir else "files": [path]}
 
 
 def _load_artifact(name: str, key: str, stored: Any) -> Artifact:
@@ -203,7 +205,7 @@ def _load_artifact(name: str, key: str, stored: Any) -> Artifact:
             param=name,
         )
     artifact = Artifact(path)
-    artifact._stored = {key: [stored]}
+    artifact._stored = {key: [path_from]}
     return artifact
 
 

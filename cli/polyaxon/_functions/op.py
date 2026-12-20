@@ -641,12 +641,12 @@ class Op:
         mapping = V1Mapping(values=values, concurrency=concurrency, verbatim=True)
         invocation = Operation(component=self._component, matrix=mapping).submit()
         return get_results(
-            invocation.client, self._component.name, len(values), return_exceptions
+            invocation.client, self._component, len(values), return_exceptions
         )
 
     def attach(self, run_uuid: str) -> Invocation:
         """The `Invocation` of a run already submitted; never resubmits."""
-        return Invocation(get_client(run_uuid=run_uuid), self._component.name)
+        return Invocation(get_client(run_uuid=run_uuid), self._component)
 
     def __repr__(self):
         return "<Op {}>".format(self._ref)
