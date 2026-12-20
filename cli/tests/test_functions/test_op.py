@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta
 import os
 import pytest
@@ -84,11 +85,15 @@ def positional_only(x, /):
     pass
 
 
-async def coroutine():
-    pass
+async def fetch(x: int) -> int:
+    return x * 2
 
 
 def generator():
+    yield 1
+
+
+async def async_generator():
     yield 1
 
 
@@ -159,6 +164,14 @@ class TestOpDefinition(BaseTestCase):
         assert result == {"data": "s3://x", "lr": 0.01, "epochs": 5}
         assert train.__name__ == "train"
         assert train.__wrapped__ is train.fn
+
+    def test_async_function(self):
+        fetched = op(fetch, image="img")
+        component = fetched.component.to_dict()
+        assert component["inputs"] == [{"name": "x", "type": "int"}]
+        assert [o["type"] for o in component["outputs"]] == ["int"]
+        with mock.patch.object(settings.CLIENT_CONFIG, "no_op", True):
+            assert asyncio.run(fetched(2)) == 4
 
     def test_component_is_a_copy(self):
         train.component.name = "changed"
@@ -326,8 +339,8 @@ class TestOpDefinition(BaseTestCase):
             (Model.method, "module-level function"),
             (Model, "class makes a service"),
             (len, "takes a function"),
-            (coroutine, "`async def` isn't supported yet"),
             (generator, "generator functions"),
+            (async_generator, "generator functions"),
             (with_args, r"\*args"),
             (with_kwargs, r"\*\*kwargs"),
             (positional_only, "positional-only"),

@@ -1,3 +1,4 @@
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import itertools
 import os
@@ -51,6 +52,15 @@ def driver(n: int = 1) -> int:
     for i in range(n):
         add.submit(i)
     return n
+
+
+@op(image="img")
+async def fetch(n: int) -> int:
+    add.submit(n)
+    await asyncio.sleep(0)
+    if n < 0:
+        raise ValueError("negative")
+    return n * 2
 
 
 @op(image="img", queue="agent/cpu")
@@ -674,6 +684,52 @@ class TestRemote(BaseTestCase):
             async_req=False, a=2, b=3, timeout=10
         )
         self.run.log_outputs.assert_called_once_with(async_req=False, result=5)
+
+    def test_an_async_call_is_a_run_until_it_returns(self):
+        anchor = self._on_laptop()
+
+        async def main():
+            call = fetch(2)
+            anchor.create.assert_not_called()
+            task = asyncio.ensure_future(call)
+            # Up to the function's own `await`
+            await asyncio.sleep(0)
+            assert self._statuses(anchor) == [V1Statuses.RUNNING]
+            self.run.log_outputs.assert_not_called()
+            return await task
+
+        assert asyncio.run(main()) == 4
+        assert self._pipelines() == ["anchor1"]
+        self.run.log_inputs.assert_called_once_with(async_req=False, n=2)
+        self.run.log_outputs.assert_called_once_with(async_req=False, result=4)
+        assert self._statuses(anchor) == [V1Statuses.RUNNING, V1Statuses.SUCCEEDED]
+
+    def test_an_async_call_that_doesnt_return(self):
+        async def cancel():
+            task = asyncio.ensure_future(fetch(1))
+            await asyncio.sleep(0)
+            task.cancel()
+            await task
+
+        for main, error, status in [
+            (lambda: fetch(-1), ValueError, V1Statuses.FAILED),
+            (cancel, asyncio.CancelledError, V1Statuses.STOPPED),
+        ]:
+            anchor = self._on_laptop()
+            with pytest.raises(error):
+                asyncio.run(main())
+            assert self._statuses(anchor) == [V1Statuses.RUNNING, status]
+
+    def test_concurrent_async_calls_share_a_run(self):
+        anchor = self._on_laptop()
+
+        async def main():
+            return await asyncio.gather(fetch(1), fetch(2))
+
+        assert asyncio.run(main()) == [2, 4]
+        anchor.create.assert_called_once()
+        assert self._pipelines() == ["anchor1", "anchor1"]
+        assert self._statuses(anchor) == [V1Statuses.RUNNING, V1Statuses.SUCCEEDED]
 
     def test_values_that_dont_encode_arent_logged(self):
         self._on_laptop()

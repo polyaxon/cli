@@ -257,9 +257,7 @@ def _check_target(fn: Callable):
         raise DefinitionError(
             "`@op` takes a module-level function, got `{}`.".format(fn.__qualname__)
         )
-    if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn):
-        raise DefinitionError("`async def` isn't supported yet.")
-    if inspect.isgeneratorfunction(fn):
+    if inspect.isgeneratorfunction(fn) or inspect.isasyncgenfunction(fn):
         raise DefinitionError("`@op` doesn't support generator functions.")
 
 
@@ -432,10 +430,22 @@ class Op:
         return self._concurrency
 
     def __call__(self, *args, **kwargs):
+        if inspect.iscoroutinefunction(self._fn):
+            return self._call_async(args, kwargs)
         with local_call(self._component, self._concurrency) as run:
             if run:
                 _log(run.log_inputs, self._arguments(args, kwargs))
             value = self._fn(*args, **kwargs)
+            if run:
+                _log(run.log_outputs, {RESULT: value})
+            return value
+
+    async def _call_async(self, args, kwargs):
+        # As `__call__`: the run lasts until the function returns
+        with local_call(self._component, self._concurrency) as run:
+            if run:
+                _log(run.log_inputs, self._arguments(args, kwargs))
+            value = await self._fn(*args, **kwargs)
             if run:
                 _log(run.log_outputs, {RESULT: value})
             return value

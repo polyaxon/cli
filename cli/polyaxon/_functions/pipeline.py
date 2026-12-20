@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import contextmanager
 from pathlib import Path
 import threading
@@ -256,7 +257,8 @@ def local_call(
         pipeline.start()
         yield pipeline._run if first else None
         status = V1Statuses.SUCCEEDED
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        # In an `async def`, Ctrl-C cancels the call
         status = V1Statuses.STOPPED
         raise
     finally:

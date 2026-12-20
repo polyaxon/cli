@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import pytest
@@ -27,6 +28,8 @@ from polyaxon.exceptions import ApiException, PolyaxonContainerException
 
 
 JOBS = """
+import asyncio
+
 from polyaxon.functions import op
 
 
@@ -38,6 +41,18 @@ def add(a: int, b: int = 1) -> int:
 @op(image="img", concurrency=2)
 def fan(x: int) -> int:
     return x
+
+
+@op(image="img")
+async def fetch(x: int) -> int:
+    await asyncio.sleep(0)
+    if x < 0:
+        raise ValueError("negative")
+    return x * 2
+
+
+async def plain_fetch(x: int) -> int:
+    return x * 2
 
 
 def echo(data, other=None):
@@ -273,6 +288,18 @@ class TestRunWorker(WorkspaceTestCase):
             run_worker("fnpkg.jobs:boom")
         self.client.log_outputs.assert_not_called()
 
+    def test_async_functions(self):
+        self.client.run_data.inputs = {"x": 2}
+        for name in ("fetch", "plain_fetch"):
+            self.client.log_outputs.reset_mock()
+            run_worker("fnpkg.jobs:" + name)
+            assert self._published() == [{"async_req": False, "result": 4}]
+        self.client.log_outputs.reset_mock()
+        self.client.run_data.inputs = {"x": -1}
+        with pytest.raises(ValueError, match="negative"):
+            run_worker("fnpkg.jobs:fetch")
+        self.client.log_outputs.assert_not_called()
+
     def test_success_publication_failure_raises(self):
         self.client.log_outputs.side_effect = ApiException(status=500)
         with pytest.raises(ApiException):
@@ -392,12 +419,18 @@ class TestTerminationMessage(BaseTestCase):
         return log
 
     def test_failure_writes_termination_message(self):
-        log = self._termination_log()
-        with mock.patch("polyaxon._functions.worker.run_worker") as run:
-            run.side_effect = ValueError("bad input")
-            CliRunner().invoke(fn, ["worker", "--ref", "m:f"])
-        with open(log) as f:
-            assert f.read() == "ValueError: bad input"
+        for error, message in [
+            (ValueError("bad input"), "ValueError: bad input"),
+            # From an `async def`; not an `Exception`
+            (asyncio.CancelledError("gave up"), "CancelledError: gave up"),
+        ]:
+            log = self._termination_log()
+            with mock.patch("polyaxon._functions.worker.run_worker") as run:
+                run.side_effect = error
+                result = CliRunner().invoke(fn, ["worker", "--ref", "m:f"])
+            assert result.exit_code == 1
+            with open(log) as f:
+                assert f.read() == message
 
     def test_truncated_to_limit(self):
         log = self._termination_log()

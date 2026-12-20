@@ -1,3 +1,4 @@
+import asyncio
 import importlib
 import importlib.util
 import inspect
@@ -178,7 +179,8 @@ def run_worker(ref: str):
         client.log_meta(async_req=False, **{META_CONCURRENCY: concurrency})
     names = inspect.signature(fn).parameters
     output = get_result_io(client)
-    value = encode_result(
-        fn(**{k: v for k, v in arguments.items() if k in names}), output
-    )
+    value = fn(**{k: v for k, v in arguments.items() if k in names})
+    if inspect.iscoroutine(value):
+        value = asyncio.run(value)
+    value = encode_result(value, output)
     client.log_outputs(async_req=False, **{RESULT: value})
