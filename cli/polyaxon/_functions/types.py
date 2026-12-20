@@ -45,10 +45,18 @@ def get_hints(fn: Callable) -> Dict[str, Any]:
         ) from e
 
 
+def is_artifact_list(hint: Any) -> bool:
+    """Whether it's `List[Artifact]`, optional or not."""
+    if get_origin(hint) in _UNIONS:
+        return any(is_artifact_list(arg) for arg in get_args(hint))
+    return get_origin(hint) is list and get_args(hint) == (Artifact,)
+
+
 def _check_nested(name: str, hint: Any):
     if resolve_annotation(name, hint)[0] == ARTIFACTS:
         raise DefinitionError(
-            "`{}`: an `Artifact` inside another type isn't supported yet.".format(name)
+            "`{}`: an `Artifact` inside another type than `List` isn't supported "
+            "yet.".format(name)
         )
 
 
@@ -71,6 +79,8 @@ def resolve_annotation(name: str, hint: Any) -> Tuple[str, bool, Optional[List]]
             "`{}`: `{}` isn't supported yet.".format(name, hint.__name__)
         )
 
+    if is_artifact_list(hint) and origin is list:
+        return ARTIFACTS, False, None
     args = get_args(hint)
     if origin in _CONTAINERS:
         if origin is dict and args and args[0] not in (str, Any):
@@ -177,6 +187,8 @@ def get_input(param: inspect.Parameter, hint: Any) -> V1IO:
 def get_output(hint: Any) -> V1IO:
     if hint is None or hint is type(None):
         hint = EMPTY
+    if is_artifact_list(hint):
+        raise DefinitionError("Returning a `List[Artifact]` isn't supported yet.")
     io_type, _, options = resolve_annotation(RESULT, hint)
     kwargs: Dict[str, Any] = {"name": RESULT, "type": io_type, "is_optional": True}
     if options:

@@ -44,6 +44,8 @@ class TestResolveAnnotation(BaseTestCase):
             (Optional[Literal[1, 2]], ("int", True, [1, 2])),
             (Artifact, ("artifacts", False, None)),
             (Optional[Artifact], ("artifacts", True, None)),
+            (List[Artifact], ("artifacts", False, None)),
+            (Optional[List[Artifact]], ("artifacts", True, None)),
         ]
         for hint, expected in cases:
             assert resolve_annotation("x", hint) == expected, hint
@@ -61,7 +63,9 @@ class TestResolveAnnotation(BaseTestCase):
             (Annotated[int, {"description": "count"}], "isn't supported yet"),
             (List[datetime], "isn't supported yet"),
             (Union[int, bytes], "isn't supported yet"),
-            (List[Artifact], "inside another type"),
+            (List[List[Artifact]], "inside another type"),
+            (List[Optional[Artifact]], "inside another type"),
+            (Tuple[Artifact, ...], "inside another type"),
             (Dict[str, Optional[Artifact]], "inside another type"),
             (Union[int, Artifact], "inside another type"),
             (Dict[int, str], "dict keys must be `str`"),
@@ -136,6 +140,11 @@ class TestInputsOutputs(BaseTestCase):
             get_input(_param("globals"), str)
         with pytest.raises(DefinitionError, match="Invalid default"):
             get_input(_param("model", Artifact("model.pt")), Artifact)
+
+    def test_artifact_list_output(self):
+        for hint in (List[Artifact], Optional[List[Artifact]]):
+            with pytest.raises(DefinitionError, match=r"Returning a `List\[Artifact"):
+                get_output(hint)
 
     def test_artifact_input(self):
         io = get_input(_param("model"), Artifact)

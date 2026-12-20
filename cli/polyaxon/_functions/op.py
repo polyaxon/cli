@@ -4,7 +4,7 @@ import functools
 import inspect
 import os
 import sys
-from typing import Any, Callable, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 
 from polyaxon import settings
 from polyaxon._constants.globals import DEFAULT_UPLOADS_PATH
@@ -27,6 +27,7 @@ from polyaxon._functions.types import (
     get_hints,
     get_input,
     get_output,
+    is_artifact_list,
 )
 from polyaxon._schemas.types.mounts import V1Mount
 from polyaxon._utils.cli_constants import DEFAULT_SYMLINK_MODE
@@ -430,6 +431,9 @@ class Op:
         self._ref = get_ref(fn, _get_code_root(fields), fields.get("symlink_mode"))
         self._component = _build_component(fn, self._signature, self._ref, fields)
         self._inputs = {io.name: io for io in self._component.inputs}
+        self._artifact_lists = {
+            name for name, hint in get_hints(fn).items() if is_artifact_list(hint)
+        }
         functools.update_wrapper(self, fn)
 
     @property
@@ -538,6 +542,8 @@ class Op:
             value = self._get_stored(name, value)
         io = self._inputs[name]
         try:
+            if name in self._artifact_lists and isinstance(value, (list, tuple)):
+                value = self._merge_stored(name, value)
             # An artifact's value stays the dict that params store
             value = io.validate_value(value, parse=io.type != ARTIFACTS)
             check_json(value, name)
@@ -560,6 +566,20 @@ class Op:
                 param=name,
             )
         return artifact._stored
+
+    def _merge_stored(self, name: str, values: Sequence) -> Dict[str, List[str]]:
+        """The artifacts of a list, as one value: files first, then folders."""
+        files, dirs = [], []
+        for value in values:
+            if isinstance(value, Artifact):
+                value = self._get_stored(name, value)
+            value = self._inputs[name].validate_value(value, parse=False)
+            files += value.get("files") or []
+            dirs += value.get("dirs") or []
+        if not files and not dirs:
+            # An empty value makes the init container download the whole store
+            raise ArgumentError("`{}`: pass at least one artifact.".format(name))
+        return {k: v for k, v in (("files", files), ("dirs", dirs)) if v}
 
     def _get_operation(
         self, arguments: Dict[str, Any], results: Dict[str, Any]

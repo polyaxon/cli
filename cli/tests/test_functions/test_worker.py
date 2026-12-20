@@ -35,7 +35,7 @@ from traceml.artifacts import V1ArtifactKind
 
 JOBS = """
 import asyncio
-from typing import Optional
+from typing import List, Optional
 
 from polyaxon.functions import Artifact, op
 
@@ -52,6 +52,14 @@ def read(model: Artifact, base: Optional[Artifact] = None) -> dict:
 
 def forward(model: Artifact) -> Artifact:
     return model
+
+
+def read_all(models: List[Artifact]) -> list:
+    return [model.path for model in models]
+
+
+def forward_last(models: List[Artifact]) -> Artifact:
+    return models[-1]
 
 
 @op(image="img")
@@ -484,6 +492,29 @@ class TestRunWorker(WorkspaceTestCase):
                 "path": root + "/up1/outputs/model.pt",
                 "base": base,
             }
+
+    def test_artifact_lists(self):
+        root = self._downloads("up1/a.pt", "up2/a.pt", "up3/model/a.txt")
+        files = ["up2/a.pt", "up1/a.pt"]
+        for value, paths in [
+            ({"files": files}, files),
+            ({"files": files[:1]}, files[:1]),
+            # Files first, then folders
+            ({"dirs": ["up3/model"], "files": files}, files + ["up3/model"]),
+        ]:
+            self.client.log_outputs.reset_mock()
+            self.client.run_data.inputs = {"models": value}
+            run_worker("fnpkg.jobs:read_all")
+            expected = [os.path.join(root, path) for path in paths]
+            assert self._published()[0]["result"] == expected
+        # Each one knows where it's stored
+        self._declare_result(type="artifacts")
+        self.client.log_outputs.reset_mock()
+        run_worker("fnpkg.jobs:forward_last")
+        assert self._published()[0]["result"] == {"dirs": ["up3/model"]}
+        self.client.run_data.inputs = {"models": {"files": ["up1/a.pt", "up4/a.pt"]}}
+        with pytest.raises(ArgumentError, match="run `up4` has no files at `a.pt`"):
+            run_worker("fnpkg.jobs:read_all")
 
     def test_a_returned_argument_stays_where_its_stored(self):
         self._downloads("up1/outputs/model.pt")

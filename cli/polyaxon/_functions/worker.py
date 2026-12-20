@@ -6,7 +6,7 @@ import json
 import os
 import shutil
 import sys
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Union
 
 from polyaxon import settings
 from polyaxon._client.run import RunClient
@@ -24,6 +24,7 @@ from polyaxon._functions.types import (
     check_json,
     check_size,
     get_hints,
+    is_artifact_list,
     resolve_annotation,
 )
 from polyaxon.exceptions import (
@@ -188,18 +189,10 @@ def save_artifact(
     return {"dirs" if is_dir else "files": [os.path.join(client.run_uuid, rel_path)]}
 
 
-def load_artifact(name: str, value: Any) -> Artifact:
-    """The argument's local copy, which an init container downloaded."""
-    value = value if isinstance(value, dict) else {}
-    paths = [*(value.get("files") or []), *(value.get("dirs") or [])]
-    if len(paths) != 1:
-        # A CLI or YAML run can pass any `artifacts` value
-        raise ArgumentError(
-            "`{}` takes one file or folder that a run stored.".format(name), param=name
-        )
-    # Those can also set where it lands: `[from, to]`
+def _load_artifact(name: str, key: str, stored: Any) -> Artifact:
+    # A CLI or YAML run can set where it lands: `[from, to]`
     path_from, path_to = (
-        paths[0] if isinstance(paths[0], (list, tuple)) else (paths[0], paths[0])
+        stored if isinstance(stored, (list, tuple)) else (stored, stored)
     )
     path = os.path.join(ctx_paths.CONTEXT_MOUNT_ARTIFACTS, path_to)
     # A failed download doesn't stop the pod
@@ -210,8 +203,23 @@ def load_artifact(name: str, value: Any) -> Artifact:
             param=name,
         )
     artifact = Artifact(path)
-    artifact._stored = value
+    artifact._stored = {key: [stored]}
     return artifact
+
+
+def load_artifacts(
+    name: str, value: Any, is_list: bool
+) -> Union[Artifact, List[Artifact]]:
+    """The argument's local copies, which an init container downloaded."""
+    value = value if isinstance(value, dict) else {}
+    paths = [(key, path) for key in ("files", "dirs") for path in value.get(key) or []]
+    if not is_list and len(paths) != 1:
+        # A CLI or YAML run can pass any `artifacts` value
+        raise ArgumentError(
+            "`{}` takes one file or folder that a run stored.".format(name), param=name
+        )
+    artifacts = [_load_artifact(name, key, path) for key, path in paths]
+    return artifacts if is_list else artifacts[0]
 
 
 def get_arguments(client: RunClient) -> Dict[str, Any]:
@@ -266,9 +274,10 @@ def run_worker(ref: str):
     arguments = {k: v for k, v in arguments.items() if k in names}
     hints = get_hints(fn.fn if isinstance(fn, Op) else fn)
     for name, value in arguments.items():
-        io_type, _, _ = resolve_annotation(name, hints.get(name, EMPTY))
+        hint = hints.get(name, EMPTY)
+        io_type, _, _ = resolve_annotation(name, hint)
         if io_type == ARTIFACTS and value is not None:
-            arguments[name] = load_artifact(name, value)
+            arguments[name] = load_artifacts(name, value, is_artifact_list(hint))
     output = get_result_io(client)
     value = fn(**arguments)
     if inspect.iscoroutine(value):

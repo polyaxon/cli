@@ -4,7 +4,7 @@ import os
 import pytest
 import tempfile
 from types import SimpleNamespace
-from typing import Any, Literal, Optional
+from typing import Any, List, Literal, Optional
 from unittest import mock
 
 from polyaxon import settings
@@ -88,7 +88,13 @@ def score(model: Artifact, base: Artifact = None, note: Any = None) -> float:
     return 1.0
 
 
+@op(image="img")
+def compare(models: List[Artifact]) -> float:
+    return 1.0
+
+
 STORED = {"files": ["uuid1/outputs/result/model.pt"]}
+FOLDER = {"dirs": ["uuid2/outputs/result/model"]}
 
 
 def _artifact():
@@ -313,12 +319,48 @@ class TestOpDefinition(BaseTestCase):
             mock.patch.object(Operation, "submit", autospec=True) as submit,
             mock.patch("polyaxon._functions.op.get_results"),
         ):
-            score.map([_artifact(), {"dirs": ["uuid2/outputs/result/model"]}])
+            score.map([_artifact(), FOLDER])
         (operation,) = submit.call_args.args
         assert [values["model"] for values in operation.operation.matrix.values] == [
             STORED,
-            {"dirs": ["uuid2/outputs/result/model"]},
+            FOLDER,
         ]
+
+    def test_artifact_lists(self):
+        other = {"files": ["uuid3/outputs/result/model.pt"]}
+        for models, value in [
+            ([_artifact()], STORED),
+            # Artifacts, and the results of remote calls
+            ((other, _artifact()), {"files": other["files"] + STORED["files"]}),
+            (
+                [FOLDER, _artifact(), other],
+                {**FOLDER, "files": [*STORED["files"], *other["files"]]},
+            ),
+            # One run's result is a list of one
+            (_invocation(result=STORED), STORED),
+        ]:
+            operation = compare.bind(models).operation
+            if isinstance(models, Invocation):
+                assert operation.params["models"].ref == "runs.uuid1"
+            else:
+                assert operation.params["models"].value == value
+                assert _get_downloads(operation) == [value]
+
+    def test_rejected_artifact_lists(self):
+        for models, message in [
+            # It would download the whole store
+            ([], "at least one artifact"),
+            ([{}], "at least one artifact"),
+            ([Artifact("a.pt")], "no run stored `a.pt`"),
+            (["a.pt"], "a.pt"),
+            ([[_artifact()]], "models"),
+        ]:
+            with pytest.raises(ArgumentError, match=message) as e:
+                compare.bind(models)
+            assert e.value.param == "models"
+        # A list for a single artifact
+        with pytest.raises(ArgumentError, match="model"):
+            score.bind([_artifact()])
 
     def test_rejected_artifact_arguments(self):
         for submit, param, message in [
