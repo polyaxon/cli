@@ -781,6 +781,9 @@ class ParamSpec(
     def to_init(self) -> Optional["V1Init"]:
         if not self.param.to_init:
             return None
+        # An omitted optional input
+        if self.param.value is None and not self.param.connection:
+            return None
 
         from polyaxon._flow.init import V1Init
 

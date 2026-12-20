@@ -694,3 +694,22 @@ class TestV1IOTransforms(BaseTestCase):
         assert init.dockerfile is None
         assert init.git is None
         assert init.artifacts.to_dict() == param.value
+
+    def test_to_init_without_a_value(self):
+        # An omitted optional input downloads nothing
+        for iotype in (types.ARTIFACTS, types.GIT, types.DOCKERFILE):
+            for connection in (None, "connection"):
+                param = V1Param(value=None, connection=connection, to_init=True)
+                spec = param.get_spec(
+                    name="foo",
+                    iotype=iotype,
+                    is_flag=False,
+                    is_list=False,
+                    is_context=False,
+                    arg_format=None,
+                )
+                init = spec.to_init()
+                if connection:
+                    assert init.connection == connection
+                else:
+                    assert init is None, iotype
