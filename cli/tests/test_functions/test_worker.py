@@ -64,13 +64,6 @@ def boom(x: int) -> int:
     raise ValueError("bad input")
 
 
-def returns_app():
-    async def app(scope, receive, send):
-        pass
-
-    return app
-
-
 def returns_set():
     return {1}
 
@@ -286,12 +279,8 @@ class TestRunWorker(WorkspaceTestCase):
             run_worker("fnpkg.jobs:add")
 
     def test_non_json_results(self):
-        for ref, message in [
-            ("fnpkg.jobs:returns_app", "pass `ports=`"),
-            ("fnpkg.jobs:returns_set", "isn't JSON-portable"),
-        ]:
-            with pytest.raises(SerializationError, match=message):
-                run_worker(ref)
+        with pytest.raises(SerializationError, match="isn't JSON-portable"):
+            run_worker("fnpkg.jobs:returns_set")
         self.client.log_outputs.assert_not_called()
 
     def test_result_inline_limit(self):

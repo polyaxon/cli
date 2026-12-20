@@ -83,16 +83,6 @@ def load_callable(ref: str) -> Callable:
     return target
 
 
-def _is_asgi_app(value: Any) -> bool:
-    call = value if inspect.isfunction(value) else getattr(value, "__call__", None)
-    if not inspect.iscoroutinefunction(call):
-        return False
-    try:
-        return len(inspect.signature(call).parameters) == 3
-    except (TypeError, ValueError):
-        return False
-
-
 # The keys the check reads: an older image rejects keys a newer platform adds
 _RESULT_IO_KEYS = ("name", "type", "isOptional", "isList", "validation")
 
@@ -114,10 +104,6 @@ def get_result_io(client: RunClient) -> Optional[V1IO]:
 
 
 def encode_result(value: Any, output: Optional[V1IO] = None) -> Any:
-    if _is_asgi_app(value):
-        raise SerializationError(
-            "The function returned an ASGI app; pass `ports=` to run it as a service."
-        )
     try:
         check_json(value, RESULT)
         check_size(value, RESULT)
