@@ -364,9 +364,13 @@ class TestRunWorker(WorkspaceTestCase):
         root = os.path.join(os.getcwd(), "store", "uuid1")
         os.makedirs(os.path.join(root, "outputs"))
         self.client.get_artifacts_path.return_value = root
-        self.client.get_outputs_path.side_effect = lambda path: os.path.join(
-            root, "outputs", path
-        )
+
+        def get_outputs_path(path):
+            path = os.path.join(root, "outputs", path)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            return path
+
+        self.client.get_outputs_path.side_effect = get_outputs_path
         self._declare_result(type="artifacts")
         return root
 
@@ -377,24 +381,30 @@ class TestRunWorker(WorkspaceTestCase):
         return self._published()[0]["result"]
 
     def test_an_artifact_is_copied_to_the_runs_outputs(self):
-        outputs = os.path.join(self._run_folder(), "outputs")
+        outputs = os.path.join(self._run_folder(), "outputs", "result")
         _write_files(".", [("model.pt", "weights"), ("model/sub/a.txt", "a")])
         file, folder = V1ArtifactKind.FILE, V1ArtifactKind.DIR
-        for path, stored, kind, result in [
-            ("model.pt", "model.pt", file, {"files": ["uuid1/outputs/model.pt"]}),
-            ("model/", "model/sub/a.txt", folder, {"dirs": ["uuid1/outputs/model"]}),
-            # A retry finds the first attempt's copy
-            ("model", "model/sub/a.txt", folder, {"dirs": ["uuid1/outputs/model"]}),
+        for path, stored, kind, key in [
+            ("model.pt", "model.pt", file, "files"),
+            ("model/", "model/sub/a.txt", folder, "dirs"),
         ]:
-            assert self._save(path) == result
-            assert os.path.isfile(os.path.join(outputs, stored))
             name = os.path.basename(os.path.normpath(path))
+            assert self._save(path) == {key: ["uuid1/outputs/result/" + name]}
+            assert os.path.isfile(os.path.join(outputs, stored))
             self.client.log_artifact_ref.assert_called_once_with(
                 path=os.path.join(outputs, name),
                 kind=kind,
                 name="result",
-                rel_path="outputs/" + name,
+                rel_path="outputs/result/" + name,
             )
+
+    def test_a_retried_artifact_replaces_the_first_attempts(self):
+        outputs = os.path.join(self._run_folder(), "outputs", "result")
+        _write_files(".", [("model/a.txt", "a"), ("model/b.txt", "b")])
+        self._save("model")
+        os.remove("model/b.txt")
+        self._save("model")
+        assert os.listdir(os.path.join(outputs, "model")) == ["a.txt"]
 
     def test_an_artifact_in_the_runs_folder_isnt_copied(self):
         # With `mount`, the function starts in `uploads/`
@@ -402,6 +412,19 @@ class TestRunWorker(WorkspaceTestCase):
         _write_files(".", [(path, "weights")])
         assert self._save(path) == {"files": ["uuid1/uploads/model.pt"]}
         self.client.get_outputs_path.assert_not_called()
+
+    def test_links_in_the_runs_folder(self):
+        # The sidecar uploads a linked file, but doesn't enter a linked folder
+        uploads = os.path.join(self._run_folder(), "uploads")
+        _write_files(uploads, [("ckpt-5/a.pt", "a"), ("blobs/9f3c", "b")])
+        os.symlink("ckpt-5", os.path.join(uploads, "latest"))
+        os.symlink("blobs/9f3c", os.path.join(uploads, "b.pt"))
+        for path, result in [
+            ("latest", {"dirs": ["uuid1/uploads/ckpt-5"]}),
+            ("latest/a.pt", {"files": ["uuid1/uploads/ckpt-5/a.pt"]}),
+            ("b.pt", {"files": ["uuid1/uploads/b.pt"]}),
+        ]:
+            assert self._save(os.path.join(uploads, path)) == result
 
     def test_an_artifact_that_cant_be_published(self):
         self._run_folder()

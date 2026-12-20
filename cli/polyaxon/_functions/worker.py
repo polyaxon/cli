@@ -152,14 +152,21 @@ def save_artifact(
         raise SerializationError(
             "`{}`: `{}` doesn't exist.".format(RESULT, artifact.path)
         )
-    is_dir = os.path.isdir(path)
-    root = os.path.abspath(client.get_artifacts_path())
+    name, is_dir = os.path.basename(path), os.path.isdir(path)
+    # The sidecar uploads a linked file, but doesn't enter a linked folder
+    if is_dir:
+        path = os.path.realpath(path)
+    else:
+        path = os.path.join(os.path.realpath(os.path.dirname(path)), name)
+    root = os.path.realpath(client.get_artifacts_path())
     # The sidecar uploads the run's folder: what's already there isn't copied
     if os.path.commonpath([root, path]) != root:
-        copy = client.get_outputs_path(os.path.basename(path))
+        copy = client.get_outputs_path(os.path.join(RESULT, name))
+        # A retry finds the copy of the attempt before it
+        if os.path.isdir(copy):
+            shutil.rmtree(copy)
         if is_dir:
-            # A retry finds the copy of the attempt before it
-            shutil.copytree(path, copy, dirs_exist_ok=True)
+            shutil.copytree(path, copy)
         else:
             shutil.copy(path, copy)
         path = copy
