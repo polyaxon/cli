@@ -16,11 +16,14 @@ from polyaxon._schemas.lifecycle import V1StatusCondition, V1Statuses
 from polyaxon._utils.test_utils import BaseTestCase
 from polyaxon.exceptions import ApiException, PolyaxonClientException
 from polyaxon.functions import (
+    ArgumentError,
     DefinitionError,
     Invocation,
+    InvocationError,
     InvocationFailed,
     InvocationSkipped,
     InvocationStopped,
+    MapError,
     OfflineError,
     PipelineError,
     SourceError,
@@ -34,6 +37,11 @@ from traceml import tracking
 @op(image="img")
 def add(a: int, b: int = 1, timeout: int = 10) -> int:
     return a + b
+
+
+@op(image="img")
+def total(values: list) -> int:
+    return sum(values)
 
 
 @op(image="img")
@@ -277,6 +285,168 @@ class TestRemote(BaseTestCase):
                 with pytest.raises(OfflineError):
                     add.remote(1)
         self.client_cls.assert_not_called()
+
+    def _map_runs(self, *runs):
+        # The map's runs, as the list returns them: `(status, outputs)` each
+        results = [
+            SimpleNamespace(uuid="t{}".format(i), status=status, outputs=outputs)
+            for i, (status, outputs) in enumerate(runs)
+        ]
+        self.client.list_children.return_value = SimpleNamespace(
+            results=results, count=len(results)
+        )
+
+    def test_map_submits_one_mapping_and_returns_values_in_order(self):
+        self._finish(V1Statuses.SUCCEEDED)
+        self._map_runs(
+            (V1Statuses.SUCCEEDED, {"result": 2}),
+            (V1Statuses.SUCCEEDED, {"result": 4}),
+        )
+        assert add.map([1, 3], [1, 1], concurrency=2) == [2, 4]
+        content = self.client.create.call_args.kwargs["content"]
+        assert content.params is None
+        assert content.matrix.to_dict() == {
+            "kind": "mapping",
+            "concurrency": 2,
+            "verbatim": True,
+            "values": [
+                {"a": 1, "b": 1, "timeout": 10},
+                {"a": 3, "b": 1, "timeout": 10},
+            ],
+        }
+        self.client.list_children.assert_called_once_with(
+            query="created_at:_any_", sort="created_at", limit=100, offset=0
+        )
+        # Succeeded runs' values come with the list
+        assert self.client.get_statuses.call_count == 2
+
+    def test_map_passes_a_single_iterables_items_whole(self):
+        self._finish(V1Statuses.SUCCEEDED)
+        self._map_runs(
+            (V1Statuses.SUCCEEDED, {"result": 3}),
+            (V1Statuses.SUCCEEDED, {"result": 3}),
+        )
+        assert total.map([[1, 2], (3,)]) == [3, 3]
+        matrix = self.client.create.call_args.kwargs["content"].matrix
+        assert matrix.values == [{"values": [1, 2]}, {"values": [3]}]
+        assert matrix.concurrency == 8
+
+    def test_map_sends_each_item_as_it_was_given(self):
+        def rows():
+            row = [[0]]
+            for value in (1, 2):
+                # The same object, changed for the next item
+                row[0][0] = value
+                yield row
+
+        self._finish(V1Statuses.SUCCEEDED)
+        self._map_runs(
+            (V1Statuses.SUCCEEDED, {"result": 1}),
+            (V1Statuses.SUCCEEDED, {"result": 2}),
+        )
+        assert total.map(rows()) == [1, 2]
+        matrix = self.client.create.call_args.kwargs["content"].matrix
+        assert matrix.values == [{"values": [[1]]}, {"values": [[2]]}]
+
+    def test_map_rejects_arguments_before_submitting(self):
+        for args, kwargs in [
+            ((), {}),
+            ((1,), {}),
+            (([1, 2], [1]), {}),
+            # An endless iterable stops at the first item the other lacks
+            (([1, 2], itertools.count()), {}),
+            ((["x"],), {}),
+            (([add.attach("uuid0")],), {}),
+            (([1],), {"concurrency": 0}),
+            (([1],), {"concurrency": True}),
+        ]:
+            with pytest.raises(ArgumentError):
+                add.map(*args, **kwargs)
+        self.client.create.assert_not_called()
+
+    def test_map_of_nothing_submits_nothing(self):
+        assert add.map([]) == []
+        assert add.map([], []) == []
+        self.client_cls.assert_not_called()
+
+    def test_map_lists_all_its_runs(self):
+        self._finish(V1Statuses.SUCCEEDED)
+        runs = [
+            SimpleNamespace(uuid=v, status=V1Statuses.SUCCEEDED, outputs={"result": v})
+            for v in (1, 2, 3)
+        ]
+        self.client.list_children.side_effect = [
+            SimpleNamespace(results=runs[:2], count=3),
+            SimpleNamespace(results=runs[2:], count=3),
+        ]
+        assert add.map([1, 2, 3]) == [1, 2, 3]
+        offsets = [c.kwargs["offset"] for c in self.client.list_children.call_args_list]
+        assert offsets == [0, 2]
+
+    def test_a_failed_run_raises_map_error_once_all_ended(self):
+        self._map_runs(
+            (V1Statuses.SUCCEEDED, {"result": 2}),
+            (V1Statuses.FAILED, None),
+            (V1Statuses.STOPPED, None),
+        )
+        for return_exceptions in (False, True):
+            self.client.get_statuses.side_effect = [
+                (V1Statuses.RUNNING, []),
+                (V1Statuses.FAILED, [_condition(V1Statuses.FAILED)]),
+                # The list leaves out how each run ended
+                (V1Statuses.FAILED, _failure("ValueError: bad")),
+                (V1Statuses.STOPPED, [_condition(V1Statuses.STOPPED)]),
+            ]
+            if return_exceptions:
+                results = add.map([1, 2, 3], return_exceptions=True)
+            else:
+                with pytest.raises(MapError) as e:
+                    add.map([1, 2, 3])
+                assert e.value.run_uuid == "uuid1"
+                assert e.value.status == V1Statuses.FAILED
+                assert e.value.run_uuids == ["t0", "t1", "t2"]
+                assert e.value.errors == {1: e.value.results[1], 2: e.value.results[2]}
+                assert "2 of 3 runs didn't succeed; item 1" in str(e.value)
+                results = e.value.results
+            assert results[0] == 2
+            assert isinstance(results[1], InvocationFailed)
+            assert results[1].run_uuid == "t1"
+            assert results[1].remote_type == "ValueError"
+            assert isinstance(results[2], InvocationStopped)
+            self.client_cls.assert_any_call(run_uuid="t1")
+
+    def test_map_names_its_run_when_reading_its_runs_fails(self):
+        self._map_runs((V1Statuses.SUCCEEDED, {"result": 2}), (V1Statuses.FAILED, None))
+        page = self.client.list_children.return_value
+        for listing, ending in [
+            (ApiException(status=403), []),
+            ([page], [_client_error(404)]),
+        ]:
+            self.client.list_children.side_effect = listing
+            self.client.get_statuses.side_effect = [(V1Statuses.FAILED, []), *ending]
+            with pytest.raises(InvocationError, match="run `uuid1`.*ended") as e:
+                add.map([1, 2], return_exceptions=True)
+            assert e.value.run_uuid == "uuid1"
+            assert e.value.status == V1Statuses.FAILED
+
+    def test_a_map_that_made_no_runs_raises_its_own_end(self):
+        self._map_runs()
+        self._finish(V1Statuses.FAILED, conditions=_failure())
+        with pytest.raises(InvocationFailed) as e:
+            add.map([1])
+        assert e.value.run_uuid == "uuid1"
+        # Runs went missing
+        self._finish(V1Statuses.SUCCEEDED)
+        with pytest.raises(InvocationError, match="made 0 runs for 1 items"):
+            add.map([1])
+
+    def test_a_pods_map_joins_its_run(self):
+        get_run = self._in_pod()
+        get_run.return_value = SimpleNamespace(name="train", pipeline=None)
+        self._map_runs((V1Statuses.SUCCEEDED, {"result": 3}))
+        assert add.map([1]) == [3]
+        assert self._pipelines() == ["parent1"]
+        assert self.client.create.call_args.kwargs["upstream"] == "parent1"
 
     def test_children_go_to_the_pods_project(self):
         self._in_pod()

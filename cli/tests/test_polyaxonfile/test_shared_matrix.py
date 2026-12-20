@@ -3,6 +3,7 @@ import pytest
 
 from clipped.compact.pydantic import ValidationError
 from clipped.config.patch_strategy import PatchStrategy
+from hypertune.search_managers.mapping.manager import MappingManager
 from hypertune.search_managers.random_search.manager import RandomSearchManager
 from polyaxon._polyaxonfile import (
     CompiledOperationSpecification,
@@ -531,3 +532,96 @@ class TestSharedMatrix(BaseTestCase):
 
         assert [type(value) for value in values] == [bool, bool]
         assert set(values) == {True, False}
+
+    def test_verbatim_mapping_values_reach_trials_as_written(self):
+        values = [
+            {
+                "text": "123",
+                "price": "1.50",
+                "flag": "True",
+                "tpl": "{{ globals.uuid }}",
+                "payload": {"id": "123"},
+                "items": [0, False, None, ""],
+                "missing": None,
+            },
+            {
+                "text": "007",
+                "price": "{{ 1 + 2 }}",
+                "flag": "None",
+                "tpl": "{% if true %}x{% endif %}",
+                "payload": {"query": "{{ x }}"},
+                "items": ["[1]", "{}"],
+                "missing": "",
+            },
+        ]
+        authored = read_polyaxonfile(
+            {
+                "inputs": [
+                    {"name": "text", "type": "str"},
+                    {"name": "price", "type": "str"},
+                    {"name": "flag", "type": "str"},
+                    {"name": "tpl", "type": "str"},
+                    {"name": "payload", "type": "dict"},
+                    {"name": "items", "type": "list"},
+                    {"name": "missing", "type": "str", "isOptional": True},
+                ],
+                "matrix": {"kind": "mapping", "verbatim": True, "values": values},
+                "run": {"kind": "job", "container": {"image": "busybox:1.36"}},
+            }
+        )
+        parent, params = OperationSpecification.compile_operation_with_params(authored)
+        parent.apply_params(params)
+        for _ in range(2):
+            parent = CompiledOperationSpecification.apply_operation_contexts(parent)
+            assert parent.matrix.values == values
+        parent = CompiledOperationSpecification.read(parent.to_json())
+        assert parent.matrix.verbatim is True
+        assert parent.matrix.values == values
+
+        suggestions = MappingManager(parent.matrix).get_suggestions()
+        children = list(
+            get_ops_from_suggestions(authored.to_json(), parent, suggestions)
+        )
+
+        assert len(children) == 2
+        for child, expected in zip(children, values):
+            assert {k: p.value for k, p in child.params.items()} == expected
+            assert {p.verbatim for p in child.params.values()} == {True}
+            compiled, child_params = (
+                OperationSpecification.compile_operation_with_params(
+                    read_polyaxonfile(child.to_json())
+                )
+            )
+            compiled.apply_params(child_params)
+            compiled = CompiledOperationSpecification.apply_operation_contexts(compiled)
+            compiled = CompiledOperationSpecification.apply_runtime_contexts(compiled)
+            assert {io.name: io.value for io in compiled.inputs} == expected
+
+    def test_verbatim_mapping_values_are_type_validated(self):
+        authored = read_polyaxonfile(
+            {
+                "inputs": [{"name": "count", "type": "int"}],
+                "matrix": {
+                    "kind": "mapping",
+                    "verbatim": True,
+                    "values": [{"count": "abc"}],
+                },
+                "run": {"kind": "job", "container": {"image": "busybox:1.36"}},
+            }
+        )
+        parent = OperationSpecification.compile_operation(authored)
+        suggestions = MappingManager(parent.matrix).get_suggestions()
+        child = next(get_ops_from_suggestions(authored.to_json(), parent, suggestions))
+        compiled, params = OperationSpecification.compile_operation_with_params(child)
+        with self.assertRaises(PolyaxonValidationError):
+            compiled.apply_params(params)
+
+    def test_verbatim_mapping_requires_explicit_values(self):
+        source = {
+            "matrix": {"kind": "mapping", "verbatim": True, "values": "{{ items }}"},
+            "run": {"kind": "job", "container": {"image": "busybox:1.36"}},
+        }
+        with self.assertRaises((ValidationError, PolyaxonSchemaError)):
+            read_polyaxonfile(source)
+        source["matrix"]["verbatim"] = False
+        assert read_polyaxonfile(source).matrix.values == "{{ items }}"

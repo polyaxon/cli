@@ -79,15 +79,20 @@ def get_ops_from_suggestions(
 ) -> List[V1Polyaxonfile]:
     op_content = read_polyaxonfile(content)
     source_params = compose_polyaxonfile(op_content).params or {}
+    # A verbatim mapping passes its values as written, as `.remote()` does
+    verbatim = getattr(compiled_operation.matrix, "verbatim", None) or None
 
     def get_param(name: str, value) -> V1Param:
         source_param = source_params.get(name, V1Param())
         return V1Param(
-            value=PolyaxonfileParser.parse_expression(value, {}),
+            value=copy.deepcopy(value)
+            if verbatim
+            else PolyaxonfileParser.parse_expression(value, {}),
             context_only=source_param.context_only,
             connection=source_param.connection,
             to_init=source_param.to_init,
             to_env=source_param.to_env,
+            verbatim=verbatim,
         )
 
     op_content = _prepare_child_source(

@@ -331,6 +331,30 @@ class TestSharedCompilation(BaseTestCase):
         assert baseline.run.container.image == "base:v1"
         assert params["count"].value == 3
 
+    def test_sections_that_are_not_mappings_render(self):
+        sections = {
+            "queue": "agent/queue",
+            "namespace": "team",
+            "conditions": "true",
+            "isApproved": True,
+            "cost": 1.5,
+            "presets": ["base"],
+            "mount": ["./src:code"],
+        }
+        compiled = OperationSpecification.compile_operation(
+            read_polyaxonfile(
+                {
+                    "run": {"kind": "job", "container": {"image": "busybox:1.36"}},
+                    **sections,
+                }
+            )
+        )
+        before = compiled.to_dict()
+        rendered = CompiledOperationSpecification.apply_operation_contexts(compiled)
+        rendered = rendered.to_dict()
+        for section in sections:
+            assert rendered.get(section) == before.get(section), section
+
     def test_repeated_dag_compilation_keeps_children_and_templates_independent(self):
         run = {
             "kind": "dag",

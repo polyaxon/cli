@@ -1,7 +1,13 @@
 from typing import Dict, List, Optional, Union
 from typing_extensions import Literal
 
-from clipped.compact.pydantic import Field, PositiveInt, field_validator
+from clipped.compact.pydantic import (
+    Field,
+    PositiveInt,
+    field_validator,
+    model_validator,
+    validation_after,
+)
 from clipped.types.ref_or_obj import RefField
 from clipped.utils.strings import is_template_ref
 from polyaxon._flow.early_stopping import V1EarlyStopping
@@ -19,6 +25,7 @@ class V1Mapping(BaseSearchConfig):
         concurrency: int, optional
         name_suffix: str, optional
         early_stopping: List[[EarlyStopping](/docs/references/polyaxonfile/helpers/early-stopping)], optional
+        verbatim: bool, optional
 
     ## YAML usage
 
@@ -29,6 +36,7 @@ class V1Mapping(BaseSearchConfig):
     >>>   concurrency:
     >>>   nameSuffix:
     >>>   earlyStopping:
+    >>>   verbatim:
     ```
 
     ## Python usage
@@ -116,6 +124,22 @@ class V1Mapping(BaseSearchConfig):
 
     For more details please check the
     [early stopping section](/docs/references/polyaxonfile/helpers/early-stopping/).
+
+    ### verbatim
+
+    An optional flag to pass every value as written to its run:
+    type-validated, but neither rendered nor evaluated,
+    like a [verbatim param](/docs/references/polyaxonfile/specification/params/#verbatim).
+    The values must be an explicit list.
+
+    ```yaml
+    >>> matrix:
+    >>>   kind: mapping
+    >>>   verbatim: true
+    >>>   values:
+    >>>     - id: "007"
+    >>>       query: "{{ not a template }}"
+    ```
     """
 
     _IDENTIFIER = V1MatrixKind.MAPPING
@@ -126,6 +150,7 @@ class V1Mapping(BaseSearchConfig):
     early_stopping: Optional[Union[List[V1EarlyStopping], RefField]] = Field(
         alias="earlyStopping", default=None
     )
+    verbatim: Optional[bool] = None
 
     @field_validator("concurrency")
     def check_concurrency(cls, v):
@@ -134,6 +159,13 @@ class V1Mapping(BaseSearchConfig):
                 f"concurrency must be greater than 1, received `{v} instead."
             )
         return v
+
+    @model_validator(**validation_after)
+    def check_verbatim(self):
+        # A template would render the values this flag keeps as written
+        if self.verbatim and not isinstance(self.values, list):
+            raise ValueError("A verbatim mapping requires an explicit list of values.")
+        return self
 
     def has_key(self, key: str):
         if is_template_ref(self.values):

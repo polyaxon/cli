@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 from polyaxon.exceptions import PolyaxonException
 
@@ -78,3 +78,27 @@ class InvocationStopped(InvocationError):
 
 class InvocationSkipped(InvocationError):
     pass
+
+
+class MapError(InvocationError):
+    """Some runs of a map didn't succeed; raised once all of them ended.
+    `run_uuid` is the map's run.
+
+    - `results`: each item's value, or its run's exception, in input order.
+    - `errors`: the exceptions, by item index.
+    - `run_uuids`: each item's run, in input order.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        run_uuid: str,
+        status: Optional[str],
+        results: List[Any],
+        errors: Dict[int, InvocationError],
+        run_uuids: List[str],
+    ):
+        super().__init__(message, run_uuid=run_uuid, status=status)
+        self.results = results
+        self.errors = errors
+        self.run_uuids = run_uuids

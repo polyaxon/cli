@@ -110,15 +110,14 @@ class PolyaxonfileParser:
         for section in Sections.PARSING_SECTIONS:
             config_section = cls._get_section(config, section)
             if config_section is not None:
-                # Rendered per trial, once the matrix values are known
-                name_suffix = None
+                kept = {}
                 if section == Sections.MATRIX and isinstance(config_section, dict):
-                    name_suffix = config_section.pop("nameSuffix", None)
+                    kept = cls.pop_unparsed_matrix_fields(config_section)
                 parsed_data[section] = cls.parse_expression(
                     config_section, parsed_params
                 )
-                if name_suffix is not None:
-                    parsed_data[section]["nameSuffix"] = name_suffix
+                if kept:
+                    parsed_data[section].update(kept)
 
         parsed_data = cls._parse_conditions(parsed_data)
 
@@ -137,6 +136,17 @@ class PolyaxonfileParser:
             parsed_data[Sections.DEPENDENCIES] = config_section
 
         return parsed_data
+
+    @staticmethod
+    def pop_unparsed_matrix_fields(matrix: Dict) -> Dict:
+        kept = {}
+        # Rendered per trial, once the matrix values are known
+        if matrix.get("nameSuffix") is not None:
+            kept["nameSuffix"] = matrix.pop("nameSuffix")
+        # Passed to the trials as written
+        if matrix.get("verbatim") and "values" in matrix:
+            kept["values"] = matrix.pop("values")
+        return kept
 
     @classmethod
     def _parse_conditions(cls, parsed_data: Dict) -> Dict:

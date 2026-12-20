@@ -7,6 +7,7 @@ from polyaxon import settings
 from polyaxon._client.run import RunClient
 from polyaxon._client.uploads import get_build
 from polyaxon._flow.component.component import V1Component
+from polyaxon._flow.matrix.mapping import V1Mapping
 from polyaxon._flow.operations.operation import V1Operation
 from polyaxon._flow.run.enums import V1RunPending
 from polyaxon._functions.exceptions import (
@@ -141,11 +142,17 @@ class Invocation:
 
 
 class Operation:
-    """A component bound to params. Nothing is submitted until it's invoked."""
+    """A component bound to params, or mapped over values. Nothing is submitted
+    until it's invoked."""
 
-    def __init__(self, component: V1Component, params: Dict[str, Dict[str, Any]]):
+    def __init__(
+        self,
+        component: V1Component,
+        params: Optional[Dict[str, Dict[str, Any]]] = None,
+        matrix: Optional[V1Mapping] = None,
+    ):
         self._operation = V1Operation(
-            component=component.model_copy(deep=True), params=params
+            component=component.model_copy(deep=True), params=params, matrix=matrix
         )
 
     @property

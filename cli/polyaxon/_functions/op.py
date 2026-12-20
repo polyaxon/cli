@@ -9,8 +9,10 @@ from polyaxon import settings
 from polyaxon._constants.globals import DEFAULT_UPLOADS_PATH
 from polyaxon._contexts import paths as ctx_paths
 from polyaxon._flow.component.component import V1Component
+from polyaxon._flow.matrix.mapping import V1Mapping
 from polyaxon._flow.plugins import V1Plugins, is_plugin_enabled
 from polyaxon._functions.exceptions import ArgumentError, DefinitionError
+from polyaxon._functions.mapping import get_items, get_results
 from polyaxon._functions.operation import Invocation, Operation
 from polyaxon._functions.pipeline import local_call
 from polyaxon._functions.runs import get_client
@@ -453,6 +455,10 @@ class Op:
         An `Invocation` argument passes that run's value with a data edge: `bind`
         waits for it and raises unless it succeeded.
         """
+        params = self._get_params(args, kwargs)
+        return Operation(component=self._component, params=params)
+
+    def _get_params(self, args, kwargs) -> Dict[str, Dict[str, Any]]:
         try:
             bound = self._signature.bind(*args, **kwargs)
         except TypeError as e:
@@ -494,7 +500,7 @@ class Op:
             check_size(values, "arguments")
         except ValueError as e:
             raise ArgumentError(str(e)) from e
-        return Operation(component=self._component, params=params)
+        return params
 
     def remote(self, *args, **kwargs) -> Any:
         """Runs remotely and returns the value: `op.bind(*args, **kwargs).remote()`."""
@@ -503,6 +509,44 @@ class Op:
     def submit(self, *args, **kwargs) -> Invocation:
         """Submits without waiting: `op.bind(*args, **kwargs).submit()`."""
         return self.bind(*args, **kwargs).submit()
+
+    def map(
+        self, *iterables, concurrency: int = 8, return_exceptions: bool = False
+    ) -> List[Any]:
+        """Runs the function remotely once per item, as one run, and returns the
+        values in input order.
+
+        Each iterable gives one positional argument, paired by position. A failed
+        run raises `MapError` once all of them ended, or with
+        `return_exceptions=True`, its exception takes its item's place.
+        """
+        if (
+            isinstance(concurrency, bool)
+            or not isinstance(concurrency, int)
+            or concurrency < 1
+        ):
+            raise ArgumentError(
+                "`concurrency` takes a positive int, got `{!r}`.".format(concurrency)
+            )
+        values = []
+        for args in get_items(iterables):
+            if any(isinstance(arg, Invocation) for arg in args):
+                raise ArgumentError(
+                    "`map` takes values: pass `invocation.result()`, not an "
+                    "`Invocation`."
+                )
+            params = self._get_params(args, {})
+            # Its own copy: the caller can reuse the object for the next item
+            values.append(
+                copy.deepcopy({name: param["value"] for name, param in params.items()})
+            )
+        if not values:
+            return []
+        mapping = V1Mapping(values=values, concurrency=concurrency, verbatim=True)
+        invocation = Operation(component=self._component, matrix=mapping).submit()
+        return get_results(
+            invocation.client, self._component.name, len(values), return_exceptions
+        )
 
     def attach(self, run_uuid: str) -> Invocation:
         """The `Invocation` of a run already submitted; never resubmits."""
