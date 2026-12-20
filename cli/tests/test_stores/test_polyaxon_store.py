@@ -2,6 +2,7 @@ from mock import mock, patch
 import os
 import pytest
 import tarfile
+from types import SimpleNamespace
 import uuid
 
 from clipped.utils.paths import check_or_create_path
@@ -247,6 +248,31 @@ async def test_async_download_streams_response_to_file(tmp_path):
     assert session.calls[0]["url"] == "url"
     assert session.calls[0]["params"] == {"path": "artifact.txt"}
     assert session.calls[0]["headers"] == {"x-test": "1"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["model.tar.gz", "model.tar"])
+async def test_download_file_keeps_the_name_of_an_archive(tmp_path, name):
+    patch_settings()
+    headers = {"content-disposition": 'attachment; filename="{}"'.format(name)}
+    response = SimpleNamespace(
+        status_code=200, headers=headers, iter_content=lambda chunk_size: [b"abc"]
+    )
+    stores = [
+        (PolyaxonStore, FakeSession(response=response)),
+        (AsyncPolyaxonStore, FakeSession(FakeResponse([b"abc"], headers=headers))),
+    ]
+    for cls, session in stores:
+        store = cls(client=StoreClient(uuid.uuid4().hex))
+        path_to = tmp_path / cls.__name__
+        result = store.download_file(
+            url="url", path=name, path_to=str(path_to), session=session
+        )
+        if cls is AsyncPolyaxonStore:
+            result = await result
+        assert result == str(path_to / name)
+        assert [p.name for p in path_to.iterdir()] == [name]
+        assert (path_to / name).read_bytes() == b"abc"
 
 
 @pytest.mark.asyncio

@@ -162,7 +162,7 @@ class PolyaxonStore:
         headers=None,
         timeout=None,
         session=None,
-        untar=False,
+        untar=None,
         delete_tar=True,
         extract_path=None,
         use_filepath=True,
@@ -191,7 +191,8 @@ class PolyaxonStore:
                 headers=response.headers,
                 key="content-disposition",
             )
-            has_tar = (
+            # Without `untar`, it's a single file: an archive keeps its name
+            has_tar = untar is not None and (
                 '.tar"' in content_disposition or '.tar.gz"' in content_disposition
             )
             if has_tar:
@@ -382,7 +383,7 @@ class AsyncPolyaxonStore(PolyaxonStore):
         headers=None,
         timeout=None,
         session=None,
-        untar=False,
+        untar=None,
         delete_tar=True,
         extract_path=None,
         use_filepath=True,
@@ -408,7 +409,7 @@ class AsyncPolyaxonStore(PolyaxonStore):
                         headers=response.headers,
                         key="content-disposition",
                     )
-                    has_tar = (
+                    has_tar = untar is not None and (
                         '.tar"' in content_disposition
                         or '.tar.gz"' in content_disposition
                     )
