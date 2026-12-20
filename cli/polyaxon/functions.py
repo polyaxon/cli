@@ -1,4 +1,5 @@
 from polyaxon._functions.aio import AsyncInvocation
+from polyaxon._functions.artifact import Artifact
 from polyaxon._functions.exceptions import (
     ArgumentError,
     DefinitionError,

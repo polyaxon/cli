@@ -25,12 +25,18 @@ from polyaxon._functions.worker import (
 )
 from polyaxon._utils.test_utils import BaseTestCase
 from polyaxon.exceptions import ApiException, PolyaxonContainerException
+from traceml.artifacts import V1ArtifactKind
 
 
 JOBS = """
 import asyncio
 
-from polyaxon.functions import op
+from polyaxon.functions import Artifact, op
+
+
+@op(image="img")
+def save(path: str) -> Artifact:
+    return Artifact(path)
 
 
 @op(image="img")
@@ -352,6 +358,63 @@ class TestRunWorker(WorkspaceTestCase):
         self._declare_result(type="int", validation={"newKey": True})
         run_worker("fnpkg.jobs:stale_hint")
         assert self._published()[0]["result"] == "bad"
+
+    def _run_folder(self):
+        """The run's folder in the pod, which the sidecar uploads."""
+        root = os.path.join(os.getcwd(), "store", "uuid1")
+        os.makedirs(os.path.join(root, "outputs"))
+        self.client.get_artifacts_path.return_value = root
+        self.client.get_outputs_path.side_effect = lambda path: os.path.join(
+            root, "outputs", path
+        )
+        self._declare_result(type="artifacts")
+        return root
+
+    def _save(self, path):
+        self.client.reset_mock()
+        self.client.run_data.inputs = {"path": path}
+        run_worker("fnpkg.jobs:save")
+        return self._published()[0]["result"]
+
+    def test_an_artifact_is_copied_to_the_runs_outputs(self):
+        outputs = os.path.join(self._run_folder(), "outputs")
+        _write_files(".", [("model.pt", "weights"), ("model/sub/a.txt", "a")])
+        file, folder = V1ArtifactKind.FILE, V1ArtifactKind.DIR
+        for path, stored, kind, result in [
+            ("model.pt", "model.pt", file, {"files": ["uuid1/outputs/model.pt"]}),
+            ("model/", "model/sub/a.txt", folder, {"dirs": ["uuid1/outputs/model"]}),
+            # A retry finds the first attempt's copy
+            ("model", "model/sub/a.txt", folder, {"dirs": ["uuid1/outputs/model"]}),
+        ]:
+            assert self._save(path) == result
+            assert os.path.isfile(os.path.join(outputs, stored))
+            name = os.path.basename(os.path.normpath(path))
+            self.client.log_artifact_ref.assert_called_once_with(
+                path=os.path.join(outputs, name),
+                kind=kind,
+                name="result",
+                rel_path="outputs/" + name,
+            )
+
+    def test_an_artifact_in_the_runs_folder_isnt_copied(self):
+        # With `mount`, the function starts in `uploads/`
+        path = os.path.join(self._run_folder(), "uploads", "model.pt")
+        _write_files(".", [(path, "weights")])
+        assert self._save(path) == {"files": ["uuid1/uploads/model.pt"]}
+        self.client.get_outputs_path.assert_not_called()
+
+    def test_an_artifact_that_cant_be_published(self):
+        self._run_folder()
+        with pytest.raises(SerializationError, match="`missing.pt` doesn't exist"):
+            self._save("missing.pt")
+        with pytest.raises(SerializationError, match="expected `artifacts`, got `str`"):
+            run_worker("fnpkg.jobs:stale_hint")
+        # Its readers couldn't tell the path from a plain dict
+        self._declare_result(type="any")
+        with pytest.raises(SerializationError, match="-> Artifact"):
+            self._save("fnpkg")
+        self.client.log_artifact_ref.assert_not_called()
+        self.client.log_outputs.assert_not_called()
 
     def test_top_level_remote_is_blocked(self):
         with mock.patch("polyaxon._functions.runs.RunClient") as remote_client:

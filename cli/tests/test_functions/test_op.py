@@ -13,6 +13,7 @@ from polyaxon._functions.types import INLINE_LIMIT
 from polyaxon._utils.test_utils import BaseTestCase
 from polyaxon.functions import (
     ArgumentError,
+    Artifact,
     AsyncInvocation,
     DefinitionError,
     Invocation,
@@ -72,6 +73,10 @@ def typed(
 
 def plain(x: int) -> int:
     return x
+
+
+def save() -> Artifact:
+    return Artifact("model.pt")
 
 
 def with_args(*args):
@@ -244,6 +249,17 @@ class TestOpDefinition(BaseTestCase):
         ]:
             with pytest.raises(DefinitionError, match=message):
                 op(plain, **fields)
+
+    def test_returning_an_artifact_needs_the_runs_files_stored(self):
+        for plugins in (
+            {"collectArtifacts": False},
+            V1Plugins(collect_artifacts=False),
+        ):
+            assert op(plain, plugins=plugins).component.plugins
+            with pytest.raises(DefinitionError, match="plugins.collect_artifacts"):
+                op(save, plugins=plugins)
+        for plugins in (None, {"collectArtifacts": True}, {"collectLogs": False}):
+            assert op(save, plugins=plugins).component.outputs[0].type == "artifacts"
 
     def test_schedule(self):
         for schedule in (

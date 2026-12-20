@@ -20,6 +20,7 @@ from polyaxon._utils.test_utils import BaseTestCase
 from polyaxon.exceptions import ApiException, PolyaxonClientException
 from polyaxon.functions import (
     ArgumentError,
+    Artifact,
     AsyncInvocation,
     DefinitionError,
     Invocation,
@@ -47,6 +48,11 @@ def add(a: int, b: int = 1, timeout: int = 10) -> int:
 @op(image="img")
 def total(values: list) -> int:
     return sum(values)
+
+
+@op(image="img")
+def save(path: str) -> Artifact:
+    return Artifact(path)
 
 
 @op(image="img")
@@ -829,6 +835,9 @@ class TestRemote(BaseTestCase):
         self._on_laptop()
         assert add(float("inf")) == float("inf")
         self.run.log_inputs.assert_called_once_with(async_req=False, b=1, timeout=10)
+        # A local call's artifact is the caller's file
+        self._on_laptop()
+        assert save("model.pt").path == "model.pt"
         self.run.log_outputs.assert_not_called()
 
     def test_no_op_and_offline_local_calls_are_plain(self):

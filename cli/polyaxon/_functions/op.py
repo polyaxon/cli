@@ -29,6 +29,7 @@ from polyaxon._functions.types import (
 )
 from polyaxon._schemas.types.mounts import V1Mount
 from polyaxon._utils.cli_constants import DEFAULT_SYMLINK_MODE
+from polyaxon.types import ARTIFACTS
 
 
 WORKER_COMMAND = ["polyaxon", "fn", "worker"]
@@ -372,6 +373,13 @@ def _build_component(
         for name, param in signature.parameters.items()
     ]
     outputs = [get_output(hints.get("return", EMPTY))]
+    if outputs[0].type == ARTIFACTS:
+        plugins = _read_plugins(fields.get("plugins"))
+        if getattr(plugins, "collect_artifacts", None) is False:
+            raise DefinitionError(
+                "`{}` returns an `Artifact`, which needs `plugins.collect_artifacts`; "
+                "without it the run doesn't store files.".format(fn.__name__)
+            )
     fields.setdefault("name", fn.__name__)
     try:
         return V1Component(

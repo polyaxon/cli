@@ -4,6 +4,7 @@ import pytest
 import sys
 from typing import Annotated, Any, Dict, List, Literal, Optional, Tuple, Union
 
+from polyaxon._functions.artifact import Artifact
 from polyaxon._functions.exceptions import DefinitionError
 from polyaxon._functions.types import (
     EMPTY,
@@ -41,6 +42,8 @@ class TestResolveAnnotation(BaseTestCase):
             (Optional[Union[int, str]], ("any", True, None)),
             (Literal["a", "b"], ("str", False, ["a", "b"])),
             (Optional[Literal[1, 2]], ("int", True, [1, 2])),
+            (Artifact, ("artifacts", False, None)),
+            (Optional[Artifact], ("artifacts", True, None)),
         ]
         for hint, expected in cases:
             assert resolve_annotation("x", hint) == expected, hint
@@ -58,6 +61,9 @@ class TestResolveAnnotation(BaseTestCase):
             (Annotated[int, {"description": "count"}], "isn't supported yet"),
             (List[datetime], "isn't supported yet"),
             (Union[int, bytes], "isn't supported yet"),
+            (List[Artifact], "inside another type"),
+            (Dict[str, Optional[Artifact]], "inside another type"),
+            (Union[int, Artifact], "inside another type"),
             (Dict[int, str], "dict keys must be `str`"),
             (Literal["a", 1], "Literal"),
             (set, "unsupported annotation"),
@@ -128,6 +134,8 @@ class TestInputsOutputs(BaseTestCase):
             get_input(_param("x", "abc"), int)
         with pytest.raises(DefinitionError, match="Invalid input/output `globals`"):
             get_input(_param("globals"), str)
+        with pytest.raises(DefinitionError, match="`Artifact` argument"):
+            get_input(_param("model"), Artifact)
 
     def test_outputs(self):
         for hint in (EMPTY, None, type(None)):
@@ -136,8 +144,9 @@ class TestInputsOutputs(BaseTestCase):
                 "type": "any",
                 "isOptional": True,
             }
-        assert get_output(Dict[str, float]).to_dict() == {
-            "name": "result",
-            "type": "dict",
-            "isOptional": True,
-        }
+        for hint, io_type in [(Dict[str, float], "dict"), (Artifact, "artifacts")]:
+            assert get_output(hint).to_dict() == {
+                "name": "result",
+                "type": io_type,
+                "isOptional": True,
+            }

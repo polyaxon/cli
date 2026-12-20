@@ -4,14 +4,16 @@ import importlib.util
 import inspect
 import json
 import os
+import shutil
 import sys
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from polyaxon import settings
 from polyaxon._client.run import RunClient
 from polyaxon._constants.metadata import META_CONCURRENCY
 from polyaxon._env_vars.getters.run import get_run_info
 from polyaxon._flow.io.io import V1IO
+from polyaxon._functions.artifact import Artifact
 from polyaxon._functions.exceptions import SerializationError
 from polyaxon._functions.op import SCRIPT_MODULE, Op
 from polyaxon._functions.operation import worker_import
@@ -22,7 +24,10 @@ from polyaxon.exceptions import (
     PolyaxonSchemaError,
     PolyaxonValidationError,
 )
+from polyaxon.types import ARTIFACTS
 from traceml import tracking
+from traceml.artifacts import V1ArtifactKind
+from traceml.tracking.run import Run
 
 
 AUTH_ERROR = (
@@ -129,6 +134,45 @@ def encode_result(value: Any, output: Optional[V1IO] = None) -> Any:
     return value
 
 
+def save_artifact(
+    client: Run, artifact: Artifact, output: Optional[V1IO] = None
+) -> Dict[str, List[str]]:
+    """Stores the file or folder with the run, and returns its path in the store.
+
+    The path includes the run's uuid, so another run can read it as it is.
+    """
+    if output and output.type != ARTIFACTS:
+        raise SerializationError(
+            "`{}`: annotate the function with `-> Artifact` to return one.".format(
+                RESULT
+            )
+        )
+    path = os.path.abspath(artifact.path)
+    if not os.path.exists(path):
+        raise SerializationError(
+            "`{}`: `{}` doesn't exist.".format(RESULT, artifact.path)
+        )
+    is_dir = os.path.isdir(path)
+    root = os.path.abspath(client.get_artifacts_path())
+    # The sidecar uploads the run's folder: what's already there isn't copied
+    if os.path.commonpath([root, path]) != root:
+        copy = client.get_outputs_path(os.path.basename(path))
+        if is_dir:
+            # A retry finds the copy of the attempt before it
+            shutil.copytree(path, copy, dirs_exist_ok=True)
+        else:
+            shutil.copy(path, copy)
+        path = copy
+    rel_path = os.path.relpath(path, root)
+    client.log_artifact_ref(
+        path=path,
+        kind=V1ArtifactKind.DIR if is_dir else V1ArtifactKind.FILE,
+        name=RESULT,
+        rel_path=rel_path,
+    )
+    return {"dirs" if is_dir else "files": [os.path.join(client.run_uuid, rel_path)]}
+
+
 def get_arguments(client: RunClient) -> Dict[str, Any]:
     """The function's arguments: the run's inputs, read when `client` was created.
 
@@ -182,5 +226,7 @@ def run_worker(ref: str):
     value = fn(**{k: v for k, v in arguments.items() if k in names})
     if inspect.iscoroutine(value):
         value = asyncio.run(value)
+    if isinstance(value, Artifact):
+        value = save_artifact(client, value, output)
     value = encode_result(value, output)
     client.log_outputs(async_req=False, **{RESULT: value})

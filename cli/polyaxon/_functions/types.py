@@ -19,7 +19,9 @@ from typing import (
 )
 
 from polyaxon._flow.io.io import V1IO
+from polyaxon._functions.artifact import Artifact
 from polyaxon._functions.exceptions import DefinitionError
+from polyaxon.types import ARTIFACTS
 
 
 EMPTY = inspect.Parameter.empty
@@ -43,6 +45,13 @@ def get_hints(fn: Callable) -> Dict[str, Any]:
         ) from e
 
 
+def _check_nested(name: str, hint: Any):
+    if resolve_annotation(name, hint)[0] == ARTIFACTS:
+        raise DefinitionError(
+            "`{}`: an `Artifact` inside another type isn't supported yet.".format(name)
+        )
+
+
 def resolve_annotation(name: str, hint: Any) -> Tuple[str, bool, Optional[List]]:
     """Maps a Python annotation to `(io type, is optional, options)`."""
     origin = get_origin(hint)
@@ -55,6 +64,8 @@ def resolve_annotation(name: str, hint: Any) -> Tuple[str, bool, Optional[List]]
         return _SCALARS[hint], False, None
     if hint in _CONTAINERS:
         return _CONTAINERS[hint], False, None
+    if hint is Artifact:
+        return ARTIFACTS, False, None
     if hint in _NOT_YET:
         raise DefinitionError(
             "`{}`: `{}` isn't supported yet.".format(name, hint.__name__)
@@ -66,7 +77,7 @@ def resolve_annotation(name: str, hint: Any) -> Tuple[str, bool, Optional[List]]
             raise DefinitionError("`{}`: dict keys must be `str`.".format(name))
         for arg in args[1:] if origin is dict else args:
             if arg is not Ellipsis:
-                resolve_annotation(name, arg)
+                _check_nested(name, arg)
         return _CONTAINERS[origin], False, None
     if origin in _UNIONS:
         members = [arg for arg in args if arg is not type(None)]
@@ -75,7 +86,7 @@ def resolve_annotation(name: str, hint: Any) -> Tuple[str, bool, Optional[List]]
             io_type, _, options = resolve_annotation(name, members[0])
             return io_type, is_optional, options
         for member in members:
-            resolve_annotation(name, member)
+            _check_nested(name, member)
         return "any", is_optional, None
     if origin is Literal:
         kinds = {type(arg) for arg in args}
@@ -140,6 +151,10 @@ def _build_io(**kwargs) -> V1IO:
 
 def get_input(param: inspect.Parameter, hint: Any) -> V1IO:
     io_type, is_optional, options = resolve_annotation(param.name, hint)
+    if io_type == ARTIFACTS:
+        raise DefinitionError(
+            "`{}`: an `Artifact` argument isn't supported yet.".format(param.name)
+        )
     kwargs: Dict[str, Any] = {"name": param.name, "type": io_type}
     if options:
         kwargs["validation"] = {"options": options}
