@@ -767,9 +767,31 @@ class TestAsyncRunClient(BaseTestCase, IsolatedAsyncioTestCase):
         client.download_artifacts.assert_called_once_with(
             path="models/model.pkl",
             path_to="/tmp/downloads",
+            untar=True,
             check_path=True,
         )
         assert client.download_artifact.call_count == 0
+
+    async def test_download_artifact_for_lineage_without_untar(self):
+        sdk_client = AsyncPolyaxonClientMock()
+        client = self.make_client(sdk_client)
+        client._run_data = self.make_run()
+        client.download_artifacts = AsyncMock(return_value="artifacts")
+        for kind, path, extra in [
+            (V1ArtifactKind.MODEL, "models/model.tar.gz", {"check_path": True}),
+            (V1ArtifactKind.DATA, "data/train.tar.gz", {"check_path": True}),
+            (V1ArtifactKind.DIR, "outputs", {}),
+        ]:
+            client.download_artifacts.reset_mock()
+            lineage = V1RunArtifact.model_construct(kind=kind, path=path)
+
+            await client.download_artifact_for_lineage(
+                lineage, path_to="/tmp/downloads", untar=False
+            )
+
+            client.download_artifacts.assert_called_once_with(
+                path=path, path_to="/tmp/downloads", untar=False, **extra
+            )
 
     async def test_download_artifact_for_directory_lineage_downloads_artifacts(self):
         sdk_client = AsyncPolyaxonClientMock()
@@ -792,6 +814,7 @@ class TestAsyncRunClient(BaseTestCase, IsolatedAsyncioTestCase):
         client.download_artifacts.assert_called_once_with(
             path="outputs",
             path_to="/tmp/downloads",
+            untar=True,
         )
         assert client.download_artifact.call_count == 0
 

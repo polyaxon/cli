@@ -1,7 +1,7 @@
 import csv
 import inspect
 from io import StringIO
-from mock import patch
+from mock import mock, patch
 from pathlib import Path
 import pytest
 from requests import Request, Response
@@ -27,6 +27,7 @@ from polyaxon._sdk.schemas.v1_user import V1User
 from polyaxon._utils.cli_constants import SYMLINK_MODES
 from polyaxon.exceptions import ApiException, PolyaxonClientException
 from tests.test_cli.utils import BaseCommandTestCase, temp_cwd
+from traceml.artifacts import V1RunArtifact
 
 
 RUN_UUID = "8aac02e3a62a4f0aaa257c59da5eab80"
@@ -1264,6 +1265,25 @@ class TestCliRuns(BaseCommandTestCase):
             ],
         )
         assert download_outputs.call_count == 1
+
+    @patch("polyaxon.client.RunClient.download_artifact_for_lineage")
+    @patch("polyaxon.client.RunClient.get_artifacts_lineage")
+    def test_run_download_lineage_without_untar(self, get_lineage, download_lineage):
+        get_lineage.return_value = mock.Mock(
+            results=[V1RunArtifact(name="model", kind="model", path="model.tar.gz")]
+        )
+        self.runner.invoke(
+            ops,
+            [
+                "--project=admin/foo",
+                "--uid=8aac02e3a62a4f0aaa257c59da5eab80",
+                "artifacts",
+                "--lineage-name=model",
+                "--no-untar",
+            ],
+        )
+        assert download_lineage.call_count == 1
+        assert download_lineage.call_args[1]["untar"] is False
 
     @patch("polyaxon._client.run.RunClient")
     def test_exec_requires_separator(self, run_client):

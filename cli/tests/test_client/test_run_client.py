@@ -1219,6 +1219,29 @@ class TestRunClient(BaseTestCase):
         assert len(result.results) == 1
         assert result.results[0].name == "model.pkl"
 
+    @patch.object(RunClient, "_use_agent_host")
+    @patch.object(RunClient, "refresh_data")
+    @patch.object(RunClient, "download_artifacts")
+    def test_download_artifact_for_lineage_without_untar(self, download_artifacts, *_):
+        client = RunClient(
+            owner=self.owner, project=self.project, run_uuid=self.run_uuid
+        )
+        for kind, path, extra in [
+            ("model", "models/model.tar.gz", {"check_path": True}),
+            ("data", "data/train.tar.gz", {"check_path": True}),
+            ("dir", "outputs", {}),
+        ]:
+            download_artifacts.reset_mock()
+            lineage = V1RunArtifact(name="model", kind=kind, path=path)
+
+            client.download_artifact_for_lineage(
+                lineage, path_to="/tmp/downloads", untar=False
+            )
+
+            download_artifacts.assert_called_once_with(
+                path=path, path_to="/tmp/downloads", untar=False, **extra
+            )
+
     @patch.object(RunClient, "log_outputs")
     @patch.object(RunClient, "log_artifact_lineage")
     def test_sync_events_summaries_skips_unreadable_files(

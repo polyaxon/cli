@@ -195,6 +195,10 @@ class PolyaxonStore:
             has_tar = untar is not None and (
                 '.tar"' in content_disposition or '.tar.gz"' in content_disposition
             )
+            # Kept as sent, a stored archive under its own name keeps it
+            name = '"{}"'.format(os.path.basename(filename))
+            if untar is False and name in content_disposition:
+                has_tar = False
             if has_tar:
                 filename = filename + ".tar.gz"
             if untar:
@@ -260,7 +264,8 @@ class PolyaxonStore:
         If the untar args is not specified it assumes a single file.
         If untar is provided: False or True it appends the tar.gz extension.
         If untar is True: it extracts the file.
-        If untar is False: it keeps the file compressed.
+        If untar is False: it keeps the file compressed; a stored archive
+            sent under its own name keeps that name.
         """
         local_path = kwargs.pop("path_to", None)
         local_path = local_path or os.path.join(
@@ -413,6 +418,10 @@ class AsyncPolyaxonStore(PolyaxonStore):
                         '.tar"' in content_disposition
                         or '.tar.gz"' in content_disposition
                     )
+                    # Kept as sent, a stored archive under its own name keeps it
+                    name = '"{}"'.format(os.path.basename(filename))
+                    if untar is False and name in content_disposition:
+                        has_tar = False
                     if has_tar:
                         filename = filename + ".tar.gz"
                     if untar:

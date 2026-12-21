@@ -292,6 +292,34 @@ async def test_download_file_keeps_the_name_of_an_archive(tmp_path, name):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["model.tar.gz", "model"])
+async def test_download_without_untar_keeps_the_name_of_a_stored_archive(
+    tmp_path, path
+):
+    # A stored `model.tar.gz` and the archive of the folder `model` arrive under
+    # the same name; only the folder's archive gets `.tar.gz` added.
+    patch_settings()
+    headers = {"content-disposition": 'attachment; filename="model.tar.gz"'}
+    response = SimpleNamespace(
+        status_code=200, headers=headers, iter_content=lambda chunk_size: [b"abc"]
+    )
+    stores = [
+        (PolyaxonStore, FakeSession(response=response)),
+        (AsyncPolyaxonStore, FakeSession(FakeResponse([b"abc"], headers=headers))),
+    ]
+    for cls, session in stores:
+        store = cls(client=StoreClient(uuid.uuid4().hex))
+        path_to = tmp_path / cls.__name__
+        result = store.download_file(
+            url="url", path=path, path_to=str(path_to), session=session, untar=False
+        )
+        if cls is AsyncPolyaxonStore:
+            await result
+        assert [p.name for p in path_to.iterdir()] == ["model.tar.gz"]
+        assert (path_to / "model.tar.gz").read_bytes() == b"abc"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "method,args",
     [

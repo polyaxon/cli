@@ -1784,6 +1784,7 @@ class RunClient(ClientMixin):
         lineage: V1RunArtifact,
         force: bool = False,
         path_to: Optional[str] = None,
+        untar: bool = True,
     ):
         """Downloads a run artifact given a lineage reference.
 
@@ -1791,6 +1792,8 @@ class RunClient(ClientMixin):
             lineage: V1RunArtifact, the artifact lineage.
             path_to: str, optional, path to download to.
             force: bool, force reload the artifact.
+            untar: bool, optional, default: true. Extract the folders and
+                 archives of `dir`, `model` and `data` lineages.
 
         Returns:
             str
@@ -1844,7 +1847,7 @@ class RunClient(ClientMixin):
                 )
             elif V1ArtifactKind.is_file_or_dir(lineage.kind):
                 return self.download_artifacts(
-                    path=lineage_path, path_to=path_to, check_path=True
+                    path=lineage_path, path_to=path_to, untar=untar, check_path=True
                 )
             else:
                 return self.download_artifact(
@@ -1857,11 +1860,13 @@ class RunClient(ClientMixin):
             )
 
         if V1ArtifactKind.is_dir(lineage.kind):
-            return self.download_artifacts(path=lineage_path, path_to=path_to)
+            return self.download_artifacts(
+                path=lineage_path, path_to=path_to, untar=untar
+            )
 
         if V1ArtifactKind.is_file_or_dir(lineage.kind):
             return self.download_artifacts(
-                path=lineage_path, path_to=path_to, check_path=True
+                path=lineage_path, path_to=path_to, untar=untar, check_path=True
             )
 
     @client_handler(check_no_op=True, check_offline=True)
@@ -4006,6 +4011,7 @@ class AsyncRunClient(RunClient):
         lineage: V1RunArtifact,
         force: bool = False,
         path_to: Optional[str] = None,
+        untar: bool = True,
     ):
         if not self.run_uuid:
             return
@@ -4061,6 +4067,7 @@ class AsyncRunClient(RunClient):
                 return await self.download_artifacts(
                     path=lineage_path,
                     path_to=path_to,
+                    untar=untar,
                     check_path=True,
                 )
             return await self.download_artifact(
@@ -4077,12 +4084,15 @@ class AsyncRunClient(RunClient):
             )
 
         if V1ArtifactKind.is_dir(lineage.kind):
-            return await self.download_artifacts(path=lineage_path, path_to=path_to)
+            return await self.download_artifacts(
+                path=lineage_path, path_to=path_to, untar=untar
+            )
 
         if V1ArtifactKind.is_file_or_dir(lineage.kind):
             return await self.download_artifacts(
                 path=lineage_path,
                 path_to=path_to,
+                untar=untar,
                 check_path=True,
             )
 

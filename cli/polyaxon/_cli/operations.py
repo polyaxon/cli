@@ -2020,7 +2020,7 @@ def artifacts(
         )
         try:
             download_path = client.download_artifact_for_lineage(
-                lineage=lineage, path_to=path_to
+                lineage=lineage, path_to=path_to, untar=not no_untar
             )
             Printer.success(
                 "Assets for {} downloaded to {}".format(lineage_def, download_path)
