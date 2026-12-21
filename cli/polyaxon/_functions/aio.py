@@ -1,9 +1,10 @@
 import asyncio
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, ContextManager, Optional
 
 from polyaxon._client.run import RunClient
-from polyaxon._functions.operation import Invocation
+from polyaxon._functions.operation import Invocation, Output
 from polyaxon._functions.pipeline import get_local_pipeline
 from polyaxon._functions.runs import Wait
 
@@ -85,11 +86,20 @@ class AsyncInvocation:
         """Waits for a terminal status; `WaitTimeout` leaves the run running."""
         return (await self._wait(timeout)).status
 
+    @property
+    def outputs(self) -> SimpleNamespace:
+        """Its outputs, to pass one to another function with the run edge:
+        `await evaluate.aio.remote(inv.outputs.model)`."""
+        return self._invocation.outputs
+
     async def result(self, timeout: Optional[float] = None) -> Any:
         """Waits, then returns the function's value or raises its failure."""
+        return await self._result(timeout)
+
+    async def _result(self, timeout: Optional[float], name: Optional[str] = None):
         wait = await self._wait(timeout)
         return await asyncio.to_thread(
-            self._invocation._read_result, wait.status, wait.conditions
+            self._invocation._read_result, wait.status, wait.conditions, name
         )
 
     async def cancel(self):
@@ -112,12 +122,16 @@ class Aio:
         # Picked now: the call that owns it may end during the waits below
         local = get_local_pipeline()
         arguments = self._op._get_arguments(args, kwargs)
+        for name, value in arguments.items():
+            if isinstance(value, AsyncInvocation):
+                arguments[name] = value._invocation._output_for(name)
         results = {}
         for name, value in arguments.items():
-            if isinstance(value, Invocation):
-                value = AsyncInvocation(value)
-            if isinstance(value, AsyncInvocation):
-                results[name] = self._op._validate(name, await value.result())
+            if isinstance(value, Output):
+                value = await AsyncInvocation(value._invocation)._result(
+                    None, value.name
+                )
+                results[name] = self._op._validate(name, value)
         operation = self._op._get_operation(arguments, results)
         return AsyncInvocation(await asyncio.to_thread(operation._submit, local))
 

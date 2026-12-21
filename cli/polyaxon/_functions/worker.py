@@ -23,6 +23,7 @@ from polyaxon._functions.types import (
     RESULT,
     check_json,
     check_size,
+    get_fields,
     get_hints,
     is_artifact_list,
     resolve_annotation,
@@ -99,29 +100,33 @@ def load_callable(ref: str) -> Callable:
 
 
 # The keys the check reads: an older image rejects keys a newer platform adds
-_RESULT_IO_KEYS = ("name", "type", "isOptional", "isList", "validation")
+_OUTPUT_IO_KEYS = ("name", "type", "isOptional", "isList", "validation")
 
 
-def get_result_io(client: RunClient) -> Optional[V1IO]:
-    """The run's declared `result` output, from its compiled content.
+def get_output_ios(client: RunClient) -> Dict[str, Optional[V1IO]]:
+    """The run's declared outputs, from its compiled content.
 
     Consumers read the submitted declaration, not the image's copy of the
-    function. A declaration the image can't read isn't checked.
+    function. A declaration the image can't read isn't checked: `None`.
     """
     try:
-        content = json.loads(client.run_data.content or "{}")
-        for io in content.get("outputs") or []:
-            if io.get("name") == RESULT:
-                return V1IO.read({k: io[k] for k in _RESULT_IO_KEYS if k in io})
-    except (ValueError, TypeError, AttributeError, PolyaxonSchemaError):
-        pass
-    return None
+        ios = json.loads(client.run_data.content or "{}").get("outputs") or []
+    except (ValueError, TypeError, AttributeError):
+        return {}
+    outputs = {}
+    for io in ios:
+        try:
+            output = V1IO.read({k: io[k] for k in _OUTPUT_IO_KEYS if k in io})
+        except (ValueError, TypeError, PolyaxonSchemaError):
+            output = None
+        outputs[io["name"]] = output
+    return outputs
 
 
-def encode_result(value: Any, output: Optional[V1IO] = None) -> Any:
+def encode_result(value: Any, output: Optional[V1IO] = None, name: str = RESULT) -> Any:
     try:
-        check_json(value, RESULT)
-        check_size(value, RESULT)
+        check_json(value, name)
+        check_size(value, name)
     except ValueError as e:
         raise SerializationError(str(e)) from e
     if output:
@@ -137,14 +142,14 @@ def encode_result(value: Any, output: Optional[V1IO] = None) -> Any:
             # run's logs and status
             raise SerializationError(
                 "`{}`: expected {}, got `{}`.".format(
-                    RESULT, expected, type(value).__name__
+                    name, expected, type(value).__name__
                 )
             ) from None
     return value
 
 
 def save_artifact(
-    client: Run, artifact: Artifact, output: Optional[V1IO] = None
+    client: Run, artifact: Artifact, output: Optional[V1IO] = None, name: str = RESULT
 ) -> Dict[str, List[str]]:
     """Stores the file or folder with the run, and returns its path in the store.
 
@@ -152,9 +157,7 @@ def save_artifact(
     """
     if output and output.type != ARTIFACTS:
         raise SerializationError(
-            "`{}`: annotate the function with `-> Artifact` to return one.".format(
-                RESULT
-            )
+            "`{}`: annotate it as an `Artifact` to return one.".format(name)
         )
     if artifact._stored:
         # An argument of the function: another run stored it
@@ -162,15 +165,15 @@ def save_artifact(
     path = os.path.abspath(artifact.path)
     if not os.path.exists(path):
         raise SerializationError(
-            "`{}`: `{}` doesn't exist.".format(RESULT, artifact.path)
+            "`{}`: `{}` doesn't exist.".format(name, artifact.path)
         )
-    name, is_dir = os.path.basename(path), os.path.isdir(path)
+    basename, is_dir = os.path.basename(path), os.path.isdir(path)
     # The sidecar doesn't enter a linked folder: publish what the link points to
     path = os.path.realpath(path)
     root = os.path.realpath(client.get_artifacts_path())
     # The sidecar uploads the run's folder: what's already there isn't copied
     if os.path.commonpath([root, path]) != root:
-        copy = client.get_outputs_path(os.path.join(RESULT, name))
+        copy = client.get_outputs_path(os.path.join(name, basename))
         # A retry finds the copy of the attempt before it
         if os.path.isdir(copy):
             shutil.rmtree(copy)
@@ -183,7 +186,8 @@ def save_artifact(
     client.log_artifact_ref(
         path=path,
         kind=V1ArtifactKind.DIR if is_dir else V1ArtifactKind.FILE,
-        name=RESULT,
+        # Lineage is keyed by name: a metric's summary would replace `<field>`
+        name=name if name == RESULT else "{}__{}".format(RESULT, name),
         rel_path=rel_path,
     )
     # The run's folder itself is the run's uuid, not `<uuid>/.`
@@ -280,11 +284,34 @@ def run_worker(ref: str):
         io_type, _, _ = resolve_annotation(name, hint)
         if io_type == ARTIFACTS and value is not None:
             arguments[name] = load_artifacts(name, value, is_artifact_list(hint))
-    output = get_result_io(client)
+    outputs = get_output_ios(client)
     value = fn(**arguments)
     if inspect.iscoroutine(value):
         value = asyncio.run(value)
-    if isinstance(value, Artifact):
-        value = save_artifact(client, value, output)
-    value = encode_result(value, output)
-    client.log_outputs(async_req=False, **{RESULT: value})
+    # The submitted declaration names them; the image's copy only if it can't be read
+    fields = get_fields(hints.get("return", EMPTY))
+    names = list(outputs) or list(fields) or [RESULT]
+    # A class with one `result` field declares what `-> int` does
+    is_record = bool(fields) or names != [RESULT]
+    values = {RESULT: value}
+    if is_record:
+        try:
+            values = {name: getattr(value, name) for name in names}
+        except AttributeError:
+            raise SerializationError(
+                "Expected fields {}, got `{}`.".format(
+                    ", ".join("`{}`".format(name) for name in names),
+                    type(value).__name__,
+                )
+            ) from None
+    for name, value in values.items():
+        if isinstance(value, Artifact):
+            value = save_artifact(client, value, outputs.get(name), name)
+        values[name] = encode_result(value, outputs.get(name), name)
+    if is_record:
+        # Stored together, in the run's outputs (#2207)
+        try:
+            check_size(values, "outputs")
+        except ValueError as e:
+            raise SerializationError(str(e)) from e
+    client.log_outputs(async_req=False, **values)

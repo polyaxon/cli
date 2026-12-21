@@ -7,6 +7,7 @@ from typing import (
     Annotated,
     Any,
     Callable,
+    ClassVar,
     Dict,
     List,
     Literal,
@@ -184,13 +185,44 @@ def get_input(param: inspect.Parameter, hint: Any) -> V1IO:
     return _build_io(**kwargs)
 
 
-def get_output(hint: Any) -> V1IO:
+def get_output(hint: Any, name: str = RESULT) -> V1IO:
     if hint is None or hint is type(None):
         hint = EMPTY
     if is_artifact_list(hint):
         raise DefinitionError("Returning a `List[Artifact]` isn't supported yet.")
-    io_type, _, options = resolve_annotation(RESULT, hint)
-    kwargs: Dict[str, Any] = {"name": RESULT, "type": io_type, "is_optional": True}
+    io_type, _, options = resolve_annotation(name, hint)
+    kwargs: Dict[str, Any] = {"name": name, "type": io_type, "is_optional": True}
     if options:
         kwargs["validation"] = {"options": options}
     return _build_io(**kwargs)
+
+
+def get_fields(hint: Any) -> Dict[str, Any]:
+    """The typed fields of a returned class whose fields are the function's
+    outputs, as a `NamedTuple`, a dataclass or a pydantic model. Empty for any
+    other annotation."""
+    if not inspect.isclass(hint) or hint is Artifact or issubclass(hint, dict):
+        return {}
+    fields = {
+        name: field
+        for name, field in get_hints(hint).items()
+        if not name.startswith("_") and get_origin(field) is not ClassVar
+    }
+    if fields:
+        try:
+            # A caller builds it again from its outputs
+            inspect.signature(hint).bind(**dict.fromkeys(fields))
+        except (TypeError, ValueError) as e:
+            raise DefinitionError(
+                "`{}` must take its fields as keywords, as a `NamedTuple`, a "
+                "dataclass or a pydantic model does.".format(hint.__name__)
+            ) from e
+    return fields
+
+
+def get_outputs(hint: Any) -> List[V1IO]:
+    """One output per field of the returned class, or `result`."""
+    fields = get_fields(hint)
+    if not fields:
+        return [get_output(hint)]
+    return [get_output(field, name) for name, field in fields.items()]

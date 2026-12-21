@@ -1,12 +1,15 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 import itertools
 import os
 import pytest
 import threading
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NamedTuple
 from unittest import mock
+
+from pydantic import BaseModel, ConfigDict
 
 from polyaxon import settings
 from polyaxon._client.uploads import UPLOAD_FAILED_MESSAGE
@@ -58,6 +61,42 @@ def save(path: str) -> Artifact:
 @op(image="img")
 def load(model: Artifact) -> str:
     return model.path
+
+
+class Scores(NamedTuple):
+    loss: float
+    model: Artifact
+
+
+@op(image="img")
+def fit(lr: float) -> Scores:
+    return Scores(lr, Artifact("model.pt"))
+
+
+class ScoresModel(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    loss: float
+    model: Artifact
+
+
+@op(image="img")
+def fit_model(lr: float) -> ScoresModel:
+    return ScoresModel(loss=lr, model=Artifact("model.pt"))
+
+
+@dataclass
+class Checked:
+    loss: float
+
+    def __post_init__(self):
+        if self.loss < 0:
+            raise ValueError("negative loss")
+
+
+@op(image="img")
+def check(lr: float) -> Checked:
+    return Checked(lr)
 
 
 @op(image="img")
@@ -258,6 +297,76 @@ class TestRemote(BaseTestCase):
         assert add.remote(1) == stored
         self._finish(V1Statuses.SUCCEEDED, {"result": None})
         assert save.remote("model.pt") is None
+
+    def test_named_outputs_come_back_as_the_returned_class(self):
+        # The outputs also hold each metric's last value
+        stored = {"files": ["uuid0/outputs/model/model.pt"]}
+        outputs = {"loss": 0.5, "model": stored, "accuracy": 0.9}
+        self._map_runs((V1Statuses.SUCCEEDED, outputs))
+        for function, result_class in [(fit, Scores), (fit_model, ScoresModel)]:
+            for call in (
+                lambda f: f.remote(0.1),
+                lambda f: f.attach("uuid1").result(),
+                lambda f: self._run_aio(f.aio.remote(0.1)),
+                lambda f: self._run_aio(f.aio.attach("uuid1").result()),
+                lambda f: f.map([0.1])[0],
+            ):
+                self._finish(V1Statuses.SUCCEEDED, outputs)
+                scores = call(function)
+                assert isinstance(scores, result_class)
+                assert scores.loss == 0.5
+                assert scores.model.path == "uuid0/outputs/model/model.pt"
+
+    def test_outputs_that_dont_build_the_class_raise_an_invocation_error(self):
+        self._finish(V1Statuses.SUCCEEDED, {"loss": -1.0})
+        with pytest.raises(InvocationError, match="reading its outputs failed") as e:
+            check.remote(0.1)
+        assert e.value.run_uuid == "uuid1"
+        # Its type only: the class's message can hold a value
+        assert "negative" not in str(e.value)
+        # The map's other values still come back
+        self._finish(V1Statuses.SUCCEEDED)
+        self._map_runs(
+            (V1Statuses.SUCCEEDED, {"loss": 1.0}),
+            (V1Statuses.SUCCEEDED, {"loss": -1.0}),
+        )
+        first, second = check.map([0.1, 0.2], return_exceptions=True)
+        assert first == Checked(1.0)
+        assert isinstance(second, InvocationError)
+
+    def test_an_output_passes_with_its_run_edge(self):
+        upstream = mock.MagicMock(run_uuid="upstream1")
+        upstream.get_statuses.return_value = (V1Statuses.SUCCEEDED, [])
+        # A metric took `model`'s name: `loss` is still read alone
+        upstream.run_data = SimpleNamespace(outputs={"loss": 2, "model": 0.9})
+        invocation = Invocation(upstream, fit.component, Scores)
+        for submit, outputs in [
+            (add.submit, invocation.outputs),
+            (
+                lambda *args, **kwargs: asyncio.run(add.aio.submit(*args, **kwargs)),
+                AsyncInvocation(invocation).outputs,
+            ),
+        ]:
+            submit(1, b=outputs.loss)
+            params = self.client.create.call_args.kwargs["content"].params
+            assert params["b"].to_dict() == {
+                "ref": "runs.upstream1",
+                "value": "outputs.loss",
+                "verbatim": True,
+            }
+        # The invocation itself: the caller picks the output
+        upstream.reset_mock()
+        for call in (
+            lambda: add.submit(1, b=invocation),
+            lambda: asyncio.run(add.aio.submit(1, b=invocation)),
+            lambda: asyncio.run(add.aio.submit(1, b=AsyncInvocation(invocation))),
+        ):
+            with pytest.raises(ArgumentError, match="inv.outputs.loss") as e:
+                call()
+            assert e.value.param == "b"
+        with pytest.raises(ArgumentError, match="`map` takes values"):
+            add.map([invocation.outputs.loss])
+        upstream.get_statuses.assert_not_called()
 
     def test_artifact_download(self):
         for key, name in [
@@ -784,6 +893,12 @@ class TestRemote(BaseTestCase):
             async_req=False, a=2, b=3, timeout=10
         )
         self.run.log_outputs.assert_called_once_with(async_req=False, result=5)
+
+    def test_a_local_call_logs_each_named_output(self):
+        self._on_laptop()
+        assert fit(0.5).loss == 0.5
+        # The artifact is the caller's file: not logged
+        self.run.log_outputs.assert_called_once_with(async_req=False, loss=0.5)
 
     def test_an_async_call_is_a_run_until_it_returns(self):
         anchor = self._on_laptop()

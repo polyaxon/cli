@@ -35,7 +35,7 @@ from traceml.artifacts import V1ArtifactKind
 
 JOBS = """
 import asyncio
-from typing import List, Optional
+from typing import List, NamedTuple, Optional
 
 from polyaxon.functions import Artifact, op
 
@@ -43,6 +43,32 @@ from polyaxon.functions import Artifact, op
 @op(image="img")
 def save(path: str) -> Artifact:
     return Artifact(path)
+
+
+class Scores(NamedTuple):
+    loss: float
+    model: Artifact
+
+
+def fit(path: str) -> Scores:
+    return Scores(0.5, Artifact(path))
+
+
+class Pair(NamedTuple):
+    a: str
+    b: str
+
+
+def pair(text: str) -> Pair:
+    return Pair(text, text)
+
+
+class Response(NamedTuple):
+    result: int
+
+
+def respond() -> Response:
+    return Response(7)
 
 
 @op(image="img")
@@ -460,10 +486,66 @@ class TestRunWorker(WorkspaceTestCase):
             run_worker("fnpkg.jobs:stale_hint")
         # Its readers couldn't tell the path from a plain dict
         self._declare_result(type="any")
-        with pytest.raises(SerializationError, match="-> Artifact"):
+        with pytest.raises(SerializationError, match="annotate it as an `Artifact`"):
             self._save("fnpkg")
         self.client.log_artifact_ref.assert_not_called()
         self.client.log_outputs.assert_not_called()
+
+    def _declare_outputs(self, **ios):
+        outputs = [dict(name=name, isOptional=True, **io) for name, io in ios.items()]
+        self.client.run_data.content = json.dumps({"outputs": outputs})
+
+    def test_named_outputs_are_published_together(self):
+        outputs = os.path.join(self._run_folder(), "outputs")
+        self._declare_outputs(loss={"type": "float"}, model={"type": "artifacts"})
+        _write_files(".", [("model.pt", "weights")])
+        self.client.run_data.inputs = {"path": "model.pt"}
+        run_worker("fnpkg.jobs:fit")
+        assert self._published() == [
+            {
+                "async_req": False,
+                "loss": 0.5,
+                "model": {"files": ["uuid1/outputs/model/model.pt"]},
+            }
+        ]
+        self.client.log_artifact_ref.assert_called_once_with(
+            path=os.path.join(outputs, "model", "model.pt"),
+            kind=V1ArtifactKind.FILE,
+            name="result__model",
+            rel_path="outputs/model/model.pt",
+        )
+
+    def test_named_outputs_that_cant_be_published(self):
+        half = "x" * (INLINE_LIMIT // 2)
+        self.client.run_data.inputs = {"path": "model.pt", "text": half}
+        # Stored together, so the limit is on their sum
+        with pytest.raises(SerializationError, match="over the 1 MiB inline limit"):
+            run_worker("fnpkg.jobs:pair")
+        # Each declaration is read alone: `model`'s newer key leaves `loss` checked
+        self._declare_outputs(
+            loss={"type": "int"},
+            model={"type": "artifacts", "validation": {"newKey": True}},
+        )
+        with pytest.raises(SerializationError, match="`loss`: expected `int`"):
+            run_worker("fnpkg.jobs:fit")
+        # An image older or newer than the submitted declaration
+        self._declare_outputs(loss={"type": "float"}, model={"type": "artifacts"})
+        with pytest.raises(
+            SerializationError, match="Expected fields `loss`, `model`, got `str`"
+        ):
+            run_worker("fnpkg.jobs:stale_hint")
+        self._declare_result(type="any")
+        with pytest.raises(
+            SerializationError, match="Expected fields `result`, got `Scores`"
+        ):
+            run_worker("fnpkg.jobs:fit")
+        self.client.log_outputs.assert_not_called()
+
+    def test_a_class_with_one_result_field(self):
+        # It declares what `-> int` does
+        self._declare_outputs(result={"type": "int"})
+        run_worker("fnpkg.jobs:respond")
+        assert self._published() == [{"async_req": False, "result": 7}]
 
     def _downloads(self, *paths):
         """What the init containers left for the function."""

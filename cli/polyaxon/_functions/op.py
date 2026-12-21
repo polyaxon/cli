@@ -16,7 +16,7 @@ from polyaxon._functions.aio import Aio, AsyncInvocation, in_threads
 from polyaxon._functions.artifact import Artifact
 from polyaxon._functions.exceptions import ArgumentError, DefinitionError
 from polyaxon._functions.mapping import get_items, get_results
-from polyaxon._functions.operation import Invocation, Operation
+from polyaxon._functions.operation import Invocation, Operation, Output
 from polyaxon._functions.pipeline import is_recorded, local_call
 from polyaxon._functions.runs import get_client
 from polyaxon._functions.types import (
@@ -24,9 +24,10 @@ from polyaxon._functions.types import (
     RESULT,
     check_json,
     check_size,
+    get_fields,
     get_hints,
     get_input,
-    get_output,
+    get_outputs,
     is_artifact_list,
 )
 from polyaxon._schemas.types.mounts import V1Mount
@@ -275,12 +276,6 @@ def _get_signature(fn: Callable) -> inspect.Signature:
                     fn.__name__, _REJECTED_PARAMS[param.kind]
                 )
             )
-    if RESULT in signature.parameters:
-        raise DefinitionError(
-            "`{}`: `{}` is the output's name; rename the parameter.".format(
-                fn.__name__, RESULT
-            )
-        )
     return signature
 
 
@@ -374,8 +369,16 @@ def _build_component(
         get_input(param, hints.get(name, EMPTY))
         for name, param in signature.parameters.items()
     ]
-    outputs = [get_output(hints.get("return", EMPTY))]
-    if outputs[0].type == ARTIFACTS:
+    outputs = get_outputs(hints.get("return", EMPTY))
+    for io in outputs:
+        # The platform checks a param against the output of the same name too
+        if io.name in signature.parameters:
+            raise DefinitionError(
+                "`{}`: `{}` is the output's name; rename the parameter.".format(
+                    fn.__name__, io.name
+                )
+            )
+    if any(io.type == ARTIFACTS for io in outputs):
         plugins = _read_plugins(fields.get("plugins"))
         if getattr(plugins, "collect_artifacts", None) is False:
             raise DefinitionError(
@@ -431,9 +434,13 @@ class Op:
         self._ref = get_ref(fn, _get_code_root(fields), fields.get("symlink_mode"))
         self._component = _build_component(fn, self._signature, self._ref, fields)
         self._inputs = {io.name: io for io in self._component.inputs}
+        hints = get_hints(fn)
         self._artifact_lists = {
-            name for name, hint in get_hints(fn).items() if is_artifact_list(hint)
+            name for name, hint in hints.items() if is_artifact_list(hint)
         }
+        # Its fields are the outputs: callers get it back
+        returns = hints.get("return", EMPTY)
+        self._result_class = returns if get_fields(returns) else None
         functools.update_wrapper(self, fn)
 
     @property
@@ -461,15 +468,25 @@ class Op:
         if inspect.iscoroutinefunction(self._fn):
             return self._call_async(args, kwargs)
         with self._local_run(args, kwargs) as outputs:
-            value = outputs[RESULT] = self._fn(*args, **kwargs)
+            value = self._fn(*args, **kwargs)
+            outputs.update(self._get_outputs(value))
             return value
 
     async def _call_async(self, args, kwargs):
         if not is_recorded():
             return await self._fn(*args, **kwargs)
         async with in_threads(self._local_run(args, kwargs)) as outputs:
-            value = outputs[RESULT] = await self._fn(*args, **kwargs)
+            value = await self._fn(*args, **kwargs)
+            outputs.update(self._get_outputs(value))
             return value
+
+    def _get_outputs(self, value: Any) -> Dict[str, Any]:
+        """The outputs of a local call's run: each field of the returned class,
+        or `result`."""
+        if self._result_class is None:
+            return {RESULT: value}
+        names = [io.name for io in self._component.outputs]
+        return {name: getattr(value, name) for name in names if hasattr(value, name)}
 
     @contextmanager
     def _local_run(self, args, kwargs) -> Iterator[Dict[str, Any]]:
@@ -494,8 +511,8 @@ class Op:
     def bind(self, *args, **kwargs) -> Operation:
         """Validates the function's arguments; returns an `Operation`, no submission.
 
-        An `Invocation` argument passes that run's value with a data edge: `bind`
-        waits for it and raises unless it succeeded.
+        An `Invocation` argument, or one of its `outputs`, passes that run's value
+        with a data edge: `bind` waits for it and raises unless it succeeded.
         """
         arguments = self._get_arguments(args, kwargs)
         for name, value in arguments.items():
@@ -508,26 +525,28 @@ class Op:
         # Only `dag` edges gate scheduling: a ref to an unfinished run would compile
         # against missing outputs.
         results = {
-            name: self._validate(name, value.result())
+            name: self._validate(name, value._invocation._result(None, value.name))
             for name, value in arguments.items()
-            if isinstance(value, Invocation)
+            if isinstance(value, Output)
         }
         return self._get_operation(arguments, results)
 
     def _get_arguments(self, args, kwargs) -> Dict[str, Any]:
-        """The call's arguments, validated. Invocations are left as they are: their
-        results aren't known yet."""
+        """The call's arguments, validated. An invocation passes its `result`
+        output; outputs are left as they are: their values aren't known yet."""
         try:
             bound = self._signature.bind(*args, **kwargs)
         except TypeError as e:
             raise ArgumentError("`{}`: {}".format(self._fn.__name__, e)) from e
         bound.apply_defaults()
-        return {
-            name: value
-            if isinstance(value, (Invocation, AsyncInvocation))
-            else self._validate(name, value)
-            for name, value in bound.arguments.items()
-        }
+        arguments = {}
+        for name, value in bound.arguments.items():
+            if isinstance(value, Invocation):
+                value = value._output_for(name)
+            elif not isinstance(value, (AsyncInvocation, Output)):
+                value = self._validate(name, value)
+            arguments[name] = value
+        return arguments
 
     def _validate(self, name: str, value: Any) -> Any:
         default = self._signature.parameters[name].default
@@ -584,7 +603,7 @@ class Op:
     def _get_operation(
         self, arguments: Dict[str, Any], results: Dict[str, Any]
     ) -> Operation:
-        """`results` has the validated result of each argument that's an invocation."""
+        """`results` has the validated value of each argument that's an output."""
         _check_arguments_size({**arguments, **results})
         params = {}
         for name, value in arguments.items():
@@ -592,12 +611,14 @@ class Op:
                 # The server fills it from the run's output and links the runs
                 params[name] = {
                     "ref": "runs.{}".format(value.uuid),
-                    "value": "outputs.{}".format(RESULT),
+                    "value": "outputs.{}".format(value.name),
                     "verbatim": True,
                 }
             else:
                 params[name] = {"value": value, "verbatim": True}
-        return Operation(component=self._component, params=params)
+        return Operation(
+            component=self._component, params=params, result_class=self._result_class
+        )
 
     def remote(self, *args, **kwargs) -> Any:
         """Runs remotely and returns the value: `op.bind(*args, **kwargs).remote()`."""
@@ -627,7 +648,9 @@ class Op:
             )
         values = []
         for args in get_items(iterables):
-            if any(isinstance(arg, (Invocation, AsyncInvocation)) for arg in args):
+            if any(
+                isinstance(arg, (Invocation, AsyncInvocation, Output)) for arg in args
+            ):
                 raise ArgumentError(
                     "`map` takes values: pass the invocation's `result()`, not the "
                     "invocation."
@@ -641,12 +664,18 @@ class Op:
         mapping = V1Mapping(values=values, concurrency=concurrency, verbatim=True)
         invocation = Operation(component=self._component, matrix=mapping).submit()
         return get_results(
-            invocation.client, self._component, len(values), return_exceptions
+            invocation.client,
+            self._component,
+            len(values),
+            return_exceptions,
+            self._result_class,
         )
 
     def attach(self, run_uuid: str) -> Invocation:
         """The `Invocation` of a run already submitted; never resubmits."""
-        return Invocation(get_client(run_uuid=run_uuid), self._component)
+        return Invocation(
+            get_client(run_uuid=run_uuid), self._component, self._result_class
+        )
 
     def __repr__(self):
         return "<Op {}>".format(self._ref)

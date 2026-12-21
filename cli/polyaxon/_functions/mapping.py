@@ -1,5 +1,5 @@
 from itertools import zip_longest
-from typing import Any, Iterable, Iterator, List, Sequence, Tuple
+from typing import Any, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 from polyaxon._client.run import RunClient
 from polyaxon._flow.component.component import V1Component
@@ -54,7 +54,11 @@ def _list_runs(client: RunClient) -> List[Any]:
 
 
 def get_results(
-    client: RunClient, component: V1Component, count: int, return_exceptions: bool
+    client: RunClient,
+    component: V1Component,
+    count: int,
+    return_exceptions: bool,
+    result_class: Optional[type] = None,
 ) -> List[Any]:
     """Waits for the map's run, then returns its runs' values in input order."""
     name = component.name
@@ -92,7 +96,12 @@ def get_results(
         run_conditions = conditions_by_run.get(run.uuid)
         try:
             value = get_result(
-                component, run.uuid, run.status, run_conditions, run.outputs
+                component,
+                run.uuid,
+                run.status,
+                run_conditions,
+                run.outputs,
+                result_class,
             )
         except InvocationError as e:
             value = errors[index] = e

@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 import re
+from types import SimpleNamespace
 from typing import Any, Dict, Iterator, List, Optional
 
 from clipped.utils.enums import get_enum_value
@@ -12,7 +13,9 @@ from polyaxon._flow.operations.operation import V1Operation
 from polyaxon._flow.run.enums import V1RunPending
 from polyaxon._functions.artifact import Artifact
 from polyaxon._functions.exceptions import (
+    ArgumentError,
     DefinitionError,
+    InvocationError,
     InvocationFailed,
     InvocationSkipped,
     InvocationStopped,
@@ -67,12 +70,27 @@ def _get_worker_text(conditions: List[V1StatusCondition]) -> Optional[str]:
     return match.group("text").strip() if match else None
 
 
-def _load_result(component: V1Component, outputs: Optional[Dict]) -> Any:
-    value = (outputs or {}).get(RESULT)
-    types = {io.name: io.type for io in component.outputs or []}
-    if value is not None and types.get(RESULT) == ARTIFACTS:
-        return Artifact._from_result(value)
-    return value
+def _load_result(
+    component: V1Component,
+    outputs: Optional[Dict],
+    result_class: Optional[type],
+    name: Optional[str],
+) -> Any:
+    # The declared outputs only: outputs also hold each metric's last value
+    values = {}
+    for io in component.outputs or []:
+        if name and io.name != name:
+            # Read alone, as a ref to it is
+            continue
+        value = (outputs or {}).get(io.name)
+        if value is not None and io.type == ARTIFACTS:
+            value = Artifact._from_result(value)
+        values[io.name] = value
+    if name:
+        return values[name]
+    if result_class is None:
+        return values.get(RESULT)
+    return result_class(**values)
 
 
 def get_result(
@@ -81,9 +99,23 @@ def get_result(
     status: str,
     conditions: List[V1StatusCondition],
     outputs: Optional[Dict],
+    result_class: Optional[type] = None,
+    name: Optional[str] = None,
 ) -> Any:
+    """The function's value: its `result`, or the class it returns built from its
+    outputs. With `name`, that output's value."""
     if LifeCycle.succeeded(status):
-        return _load_result(component, outputs)
+        try:
+            return _load_result(component, outputs, result_class, name)
+        except Exception as e:
+            # A metric can replace an output's value, and the class's own code runs
+            raise InvocationError(
+                "{} (run `{}`) succeeded, but reading its outputs failed: {}.".format(
+                    component.name, run_uuid, type(e).__name__
+                ),
+                run_uuid=run_uuid,
+                status=status,
+            ) from e
     prefix = "{} (run `{}`) {}".format(component.name, run_uuid, get_enum_value(status))
     text = _get_worker_text(conditions) if LifeCycle.failed(status) else None
     if text:
@@ -103,12 +135,40 @@ def get_result(
     raise InvocationFailed(message, run_uuid=run_uuid, status=status)
 
 
-class Invocation:
-    """A submitted run of a function. Waiting never resubmits it."""
+class Output:
+    """One output of a submitted run, to pass to another function with its run
+    edge: `inv.outputs.loss`."""
 
-    def __init__(self, client: RunClient, component: V1Component):
+    def __init__(self, invocation: "Invocation", name: str):
+        self._invocation = invocation
+        self.name = name
+
+    @property
+    def uuid(self) -> str:
+        return self._invocation.uuid
+
+    def __repr__(self):
+        return "<Output {}.{} {}>".format(
+            self._invocation._component.name, self.name, self.uuid
+        )
+
+
+class Invocation:
+    """A submitted run of a function. Waiting never resubmits it.
+
+    `result_class` is the class the function returns when its fields are the
+    outputs; `result()` builds it again from them.
+    """
+
+    def __init__(
+        self,
+        client: RunClient,
+        component: V1Component,
+        result_class: Optional[type] = None,
+    ):
         self._client = client
         self._component = component
+        self._result_class = result_class
 
     @property
     def uuid(self) -> str:
@@ -117,6 +177,26 @@ class Invocation:
     @property
     def client(self) -> RunClient:
         return self._client
+
+    @property
+    def outputs(self) -> SimpleNamespace:
+        """Its outputs, to pass one to another function with the run edge:
+        `evaluate.remote(inv.outputs.model)`."""
+        return SimpleNamespace(
+            **{io.name: Output(self, io.name) for io in self._component.outputs or []}
+        )
+
+    def _output_for(self, param: str) -> Output:
+        """What passing the invocation itself to `param` passes: its `result`."""
+        names = [io.name for io in self._component.outputs or []]
+        # A class with one `result` field declares what `-> int` does
+        if names != [RESULT] or self._result_class:
+            raise ArgumentError(
+                "`{}`: `{}` returns named outputs; pass one, such as "
+                "`inv.outputs.{}`.".format(param, self._component.name, names[0]),
+                param=param,
+            )
+        return Output(self, RESULT)
 
     def status(self) -> str:
         """The run's last status."""
@@ -133,10 +213,18 @@ class Invocation:
 
         `timeout=0` checks once: `WaitTimeout` if the run isn't done.
         """
-        status, conditions = wait_for_done(self._client, timeout)
-        return self._read_result(status, conditions)
+        return self._result(timeout)
 
-    def _read_result(self, status: str, conditions: List[V1StatusCondition]) -> Any:
+    def _result(self, timeout: Optional[float], name: Optional[str] = None) -> Any:
+        status, conditions = wait_for_done(self._client, timeout)
+        return self._read_result(status, conditions, name)
+
+    def _read_result(
+        self,
+        status: str,
+        conditions: List[V1StatusCondition],
+        name: Optional[str] = None,
+    ) -> Any:
         outputs = None
         # Failures decode from the status alone; a failed refresh can't hide them.
         if LifeCycle.succeeded(status):
@@ -148,6 +236,8 @@ class Invocation:
             status=status,
             conditions=conditions,
             outputs=outputs,
+            result_class=self._result_class,
+            name=name,
         )
 
     def cancel(self):
@@ -167,10 +257,12 @@ class Operation:
         component: V1Component,
         params: Optional[Dict[str, Dict[str, Any]]] = None,
         matrix: Optional[V1Mapping] = None,
+        result_class: Optional[type] = None,
     ):
         self._operation = V1Operation(
             component=component.model_copy(deep=True), params=params, matrix=matrix
         )
+        self._result_class = result_class
 
     @property
     def operation(self) -> V1Operation:
@@ -233,7 +325,7 @@ class Operation:
                 pipeline=pipeline,
                 upstream=upstream,
             )
-        return Invocation(client, self._operation.component)
+        return Invocation(client, self._operation.component, self._result_class)
 
     def remote(self, wait_timeout: Optional[float] = None) -> Any:
         """Submits the run, waits for it, and returns the function's value."""

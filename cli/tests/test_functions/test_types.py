@@ -1,19 +1,72 @@
+from dataclasses import dataclass
 from datetime import date, datetime
 import inspect
 import pytest
 import sys
-from typing import Annotated, Any, Dict, List, Literal, Optional, Tuple, Union
+from typing import (
+    Annotated,
+    Any,
+    ClassVar,
+    Dict,
+    List,
+    Literal,
+    NamedTuple,
+    Optional,
+    Tuple,
+    TypedDict,
+    Union,
+)
+
+from pydantic import BaseModel, ConfigDict
 
 from polyaxon._functions.artifact import Artifact
 from polyaxon._functions.exceptions import DefinitionError
 from polyaxon._functions.types import (
     EMPTY,
     check_json,
+    get_fields,
     get_input,
     get_output,
+    get_outputs,
     resolve_annotation,
 )
 from polyaxon._utils.test_utils import BaseTestCase
+
+
+class Scores(NamedTuple):
+    loss: float
+    model: Artifact
+
+
+@dataclass
+class ScoresData:
+    loss: float
+    model: Artifact
+    version: ClassVar[int] = 1
+    _cache: Optional[dict] = None
+
+
+class ScoresModel(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    loss: float
+    model: Artifact
+
+
+class Plain:
+    loss: float
+
+
+class Counts(TypedDict):
+    count: int
+
+
+class Nested(NamedTuple):
+    scores: Scores
+
+
+class Models(NamedTuple):
+    models: List[Artifact]
 
 
 def _param(name, default=EMPTY):
@@ -165,3 +218,25 @@ class TestInputsOutputs(BaseTestCase):
                 "type": io_type,
                 "isOptional": True,
             }
+
+    def test_one_output_per_field_of_a_returned_class(self):
+        # Class variables and private attributes aren't fields
+        for hint in (Scores, ScoresData, ScoresModel):
+            assert [io.to_dict() for io in get_outputs(hint)] == [
+                {"name": "loss", "type": "float", "isOptional": True},
+                {"name": "model", "type": "artifacts", "isOptional": True},
+            ], hint
+        for hint in (EMPTY, int, Dict[str, int], dict, Artifact, Optional[Scores]):
+            assert get_fields(hint) == {}, hint
+        for hint in (EMPTY, int, Artifact):
+            assert [io.name for io in get_outputs(hint)] == ["result"]
+
+    def test_rejected_returned_classes(self):
+        for hint, message in [
+            (Plain, "must take its fields as keywords"),
+            (Counts, "unsupported annotation"),
+            (Nested, "`scores`: unsupported annotation"),
+            (Models, r"Returning a `List\[Artifact"),
+        ]:
+            with pytest.raises(DefinitionError, match=message):
+                get_outputs(hint)

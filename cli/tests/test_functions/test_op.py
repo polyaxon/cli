@@ -4,7 +4,7 @@ import os
 import pytest
 import tempfile
 from types import SimpleNamespace
-from typing import Any, List, Literal, Optional
+from typing import Any, List, Literal, NamedTuple, Optional
 from unittest import mock
 
 from polyaxon import settings
@@ -153,6 +153,29 @@ def with_bad_default(x: Any = object()):
     pass
 
 
+class Scores(NamedTuple):
+    loss: float
+    model: Artifact
+
+
+@op(image="img")
+def fit(lr: float) -> Scores:
+    return Scores(lr, Artifact("model.pt"))
+
+
+def with_output_param(model: str) -> Scores:
+    pass
+
+
+class Response(NamedTuple):
+    result: int
+
+
+@op(image="img")
+def respond() -> Response:
+    return Response(7)
+
+
 @pytest.mark.functions_mark
 class TestOpDefinition(BaseTestCase):
     def test_component(self):
@@ -189,6 +212,14 @@ class TestOpDefinition(BaseTestCase):
         assert component["resources"] == {"cpu": "2"}
         assert component["queue"] == "gpu"
         assert component["termination"] == {"maxRetries": 2, "timeout": 3600}
+
+    def test_named_outputs(self):
+        assert [io.to_dict() for io in fit.component.outputs] == [
+            {"name": "loss", "type": "float", "isOptional": True},
+            {"name": "model", "type": "artifacts", "isOptional": True},
+        ]
+        with pytest.raises(DefinitionError, match="plugins.collect_artifacts"):
+            op(fit.fn, image="img", plugins={"collectArtifacts": False})
 
     def test_bare_decorator(self):
         assert isinstance(bare, Op)
@@ -478,6 +509,7 @@ class TestOpDefinition(BaseTestCase):
             (positional_only, "positional-only"),
             (with_reserved_name, "Invalid input/output `globals`"),
             (with_result_param, "`result` is the output's name"),
+            (with_output_param, "`model` is the output's name"),
             (with_bad_default, "Invalid default"),
         ]:
             with pytest.raises(DefinitionError, match=message):
@@ -665,6 +697,14 @@ class TestBind(BaseTestCase):
         with pytest.raises(ArgumentError, match="replaces `None`") as e:
             train.bind("s3://x", lr=_invocation(result=None))
         assert e.value.param == "lr"
+
+    def test_a_class_with_one_result_field(self):
+        # It declares what `-> int` does, and still comes back as the class
+        invocation = Invocation(_invocation().client, respond.component, Response)
+        assert invocation.result() == Response(3)
+        with pytest.raises(ArgumentError, match="inv.outputs.result") as e:
+            typed.bind(True, "n", extra=invocation)
+        assert e.value.param == "extra"
 
     def test_failed_invocation_argument_raises(self):
         with pytest.raises(InvocationFailed):
