@@ -487,9 +487,17 @@ class TestDeploymentConfig(BaseTestCase):
 
     def test_deploy_config_throttle(self):
         config = DeploymentConfig.from_dict(
-            {"gateway": {"throttle": {"rates": {"run": 600, "user": 480}}}}
+            {
+                "gateway": {
+                    "throttle": {"rates": {"run": 600, "user": 480}, "numProxies": 2}
+                }
+            }
         )
         assert config.gateway.throttle.rates == {"run": 600, "user": 480}
+        assert config.gateway.throttle.num_proxies == 2
+
+        with self.assertRaises(ValidationError):
+            DeploymentConfig.from_dict({"gateway": {"throttle": {"numProxies": 0}}})
 
     def test_deploy_config_throttle_not_allowed_for_agent(self):
         with self.assertRaises(ValidationError):
