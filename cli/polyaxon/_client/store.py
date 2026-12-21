@@ -209,7 +209,7 @@ class PolyaxonStore:
                 content_length = float(content_length) if content_length else None
                 chunk_size = 1024 * 10
 
-                def _download_impl():
+                def _download_impl(progress=None, task=None):
                     for chunk in response.iter_content(chunk_size=chunk_size):
                         if progress:
                             progress.update(
@@ -224,7 +224,7 @@ class PolyaxonStore:
                         task = progress.add_task(
                             "Writing content:", total=content_length
                         )
-                        _download_impl()
+                        _download_impl(progress, task)
                 else:
                     _download_impl()
 

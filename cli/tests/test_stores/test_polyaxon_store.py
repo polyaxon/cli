@@ -250,6 +250,22 @@ async def test_async_download_streams_response_to_file(tmp_path):
     assert session.calls[0]["headers"] == {"x-test": "1"}
 
 
+def test_download_without_progress_bar(tmp_path):
+    patch_settings()
+    response = SimpleNamespace(
+        status_code=200, headers={}, iter_content=lambda chunk_size: [b"abc", b"def"]
+    )
+    store = PolyaxonStore(client=StoreClient(uuid.uuid4().hex))
+    filename = str(tmp_path / "artifact.txt")
+
+    result = store.download(
+        url="url", filename=filename, session=FakeSession(response), show_progress=False
+    )
+
+    assert result == filename
+    assert (tmp_path / "artifact.txt").read_bytes() == b"abcdef"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["model.tar.gz", "model.tar"])
 async def test_download_file_keeps_the_name_of_an_archive(tmp_path, name):
