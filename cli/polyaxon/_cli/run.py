@@ -501,7 +501,7 @@ def _run(
 @click.option(
     "--cache",
     help="To enable/disable cache check before starting this operation, "
-    "similar to 'cache: {disable: true/false}'. "
+    "similar to 'cache: {enable: true/false}'. "
     "Can be used with yes/no, y/n, false/true, f/t, 1/0. "
     "e.g. '--cache=1', '--cache=yes', '--cache=false', '--cache=t', ...",
 )

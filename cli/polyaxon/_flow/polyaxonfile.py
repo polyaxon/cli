@@ -1175,7 +1175,7 @@ class V1Component(V1Polyaxonfile):
     ```yaml
     >>> component:
     >>>   cache:
-    >>>     disable: false
+    >>>     enable: true
     >>>     ttl: 100
     ```
 
@@ -1706,7 +1706,7 @@ class V1Operation(V1Polyaxonfile):
     ```yaml
     >>> operation:
     >>>   cache:
-    >>>     disable: false
+    >>>     enable: true
     >>>     ttl: 100
     ```
 

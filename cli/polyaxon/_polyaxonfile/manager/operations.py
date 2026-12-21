@@ -163,6 +163,9 @@ def get_op_specification(
         # A `-P` value renders, even over the file's verbatim param
         for name in flags.get("params") or {}:
             ((data.get("params") or {}).get(name) or {}).pop("verbatim", None)
+        # `--cache` sets `disable`, it replaces the file's `enable`
+        if "cache" in flags and isinstance(data.get("cache"), Mapping):
+            data["cache"].pop("enable", None)
         config = get_specification(data=[data, flags])
     # Turn git_init to a pre_merge preset
     if git_init:

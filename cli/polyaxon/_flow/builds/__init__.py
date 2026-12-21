@@ -144,7 +144,7 @@ class V1Build(BaseSchemaModel):
     ```yaml
     >>> operation:
     >>>   cache:
-    >>>     disable: false
+    >>>     enable: true
     >>>     ttl: 100
     ```
 

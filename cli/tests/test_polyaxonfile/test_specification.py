@@ -791,6 +791,43 @@ class TestSpecifications(BaseTestCase):
             == env["runPatch"]["container"]["resources"]
         )
 
+    def test_cache_flag_overrides_enable(self):
+        for enable, flag in ((True, False), (False, True)):
+            config = V1Operation.read(
+                {
+                    "version": 1.1,
+                    "kind": "operation",
+                    "cache": {"enable": enable, "ttl": 12},
+                    "component": {
+                        "run": {"kind": V1RunKind.JOB, "container": {"image": "test"}}
+                    },
+                }
+            )
+            op_config = get_op_specification(config=config, cache=flag)
+            assert op_config.cache.to_dict() == {"disable": not flag, "ttl": 12}
+            assert op_config.cache.is_enabled is flag
+
+    def test_cache_enable_from_param(self):
+        for value in (True, False):
+            op_config = V1Operation.read(
+                {
+                    "version": 1.1,
+                    "kind": "operation",
+                    "params": {"use_cache": {"value": value}},
+                    "component": {
+                        "inputs": [{"name": "use_cache", "type": "bool"}],
+                        "cache": {"enable": "{{ use_cache }}"},
+                        "run": {"kind": V1RunKind.JOB, "container": {"image": "test"}},
+                    },
+                }
+            )
+            compiled, params = OperationSpecification.compile_operation_with_params(
+                op_config
+            )
+            compiled.apply_params(params)
+            compiled = CompiledOperationSpecification.apply_operation_contexts(compiled)
+            assert compiled.cache.is_enabled is value
+
     def test_op_specification_with_nocache(self):
         config_dict = {
             "version": 1.1,
