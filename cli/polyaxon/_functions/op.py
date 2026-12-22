@@ -87,21 +87,21 @@ def get_ref(
 ) -> str:
     """`module:qualname`, or `path/to/script.py:qualname` for a script.
 
-    A script is `__main__` when launched, or `SCRIPT_MODULE` when the worker
-    loaded it, so a nested call in a script keeps the script's ref. A module
-    launched with `python -m pkg.flow` keeps its import name. With `root`, the
-    mounted code folder the worker imports from, the ref must resolve from it,
-    through links that `symlink_mode` uploads.
+    A script is `__main__` when launched, `__mp_main__` in a spawned process, or
+    `SCRIPT_MODULE` when the worker loaded it, so a nested call in a script keeps
+    the script's ref. A module launched with `python -m pkg.flow` keeps its import
+    name. With `root`, the mounted code folder the worker imports from, the ref
+    must resolve from it, through links that `symlink_mode` uploads.
     """
     module_name = fn.__module__
     module = sys.modules.get(module_name)
     path = getattr(module, "__file__", None)
     name = None
-    if module_name not in ("__main__", SCRIPT_MODULE):
+    if module_name not in ("__main__", "__mp_main__", SCRIPT_MODULE):
         name = module_name
     else:
         spec = getattr(module, "__spec__", None)
-        if module_name == "__main__" and spec is not None and spec.name != "__main__":
+        if module_name != SCRIPT_MODULE and spec and spec.name != "__main__":
             name = spec.name
     if name:
         if root and path:

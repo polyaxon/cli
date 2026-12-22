@@ -545,6 +545,23 @@ class TestGetRef(BaseTestCase):
         with mock.patch.dict("sys.modules", {"__main__": main}):
             assert get_ref(self._fn()) == "pkg.flow:train"
 
+    def test_main_module_in_a_spawned_process(self):
+        # `spawn` and `forkserver` import the main module again as `__mp_main__`
+        fn = SimpleNamespace(__module__="__mp_main__", __qualname__="train")
+        script = SimpleNamespace(
+            __file__=os.path.join(os.getcwd(), "pipelines", "train.py"), __spec__=None
+        )
+        module = SimpleNamespace(
+            __file__=os.path.join(os.getcwd(), "pkg", "flow.py"),
+            __spec__=SimpleNamespace(name="pkg.flow"),
+        )
+        # `upload=True` mounts `.`
+        for root in (None, "."):
+            with mock.patch.dict("sys.modules", {"__mp_main__": script}):
+                assert get_ref(fn, root) == "pipelines/train.py:train"
+            with mock.patch.dict("sys.modules", {"__mp_main__": module}):
+                assert get_ref(fn, root) == "pkg.flow:train"
+
     def test_script_outside_working_directory(self):
         script = os.path.join(os.path.dirname(os.getcwd()), "train.py")
         with mock.patch.dict(
