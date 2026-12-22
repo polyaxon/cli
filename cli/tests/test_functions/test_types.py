@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict
 from polyaxon._functions.artifact import Artifact
 from polyaxon._functions.exceptions import DefinitionError
 from polyaxon._functions.types import (
+    DEPTH_LIMIT,
     EMPTY,
     check_json,
     get_fields,
@@ -146,6 +147,17 @@ class TestCheckJson(BaseTestCase):
             (b"x", "isn't JSON-portable"),
         ]:
             with pytest.raises(ValueError, match=message):
+                check_json(value, "x")
+
+    def test_depth_limit(self):
+        at_limit = 1
+        for _ in range(DEPTH_LIMIT):
+            at_limit = {"a": at_limit}
+        check_json(at_limit, "x")
+        cyclic = []
+        cyclic.append(cyclic)
+        for value in ([at_limit], cyclic):
+            with pytest.raises(ValueError, match="^`x`: cyclic, or nested over"):
                 check_json(value, "x")
 
 

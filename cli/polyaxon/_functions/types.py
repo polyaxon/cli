@@ -29,6 +29,8 @@ EMPTY = inspect.Parameter.empty
 RESULT = "result"
 # Values travel inline, in a run's params, inputs and outputs (#2207)
 INLINE_LIMIT = 1024 * 1024
+# The client's JSON encoder fails past 254 levels, and a request adds a few of its own
+DEPTH_LIMIT = 200
 _ENCODER = json.JSONEncoder(separators=(",", ":"))
 
 _SCALARS = {str: "str", int: "int", float: "float", bool: "bool"}
@@ -112,8 +114,15 @@ def resolve_annotation(name: str, hint: Any) -> Tuple[str, bool, Optional[List]]
     raise DefinitionError("`{}`: unsupported annotation `{!r}`.".format(name, hint))
 
 
-def check_json(value: Any, path: str):
+def check_json(value: Any, path: str, depth: int = 0):
     """Raises `ValueError` unless `value` round-trips through JSON unchanged."""
+    if depth > DEPTH_LIMIT:
+        # Without the path: it's as long as the value is deep
+        raise ValueError(
+            "`{}`: cyclic, or nested over {} levels.".format(
+                path.split("[", 1)[0], DEPTH_LIMIT
+            )
+        )
     if value is None or isinstance(value, (str, bool, int)):
         return
     if isinstance(value, float):
@@ -122,13 +131,13 @@ def check_json(value: Any, path: str):
         return
     if isinstance(value, (list, tuple)):
         for i, item in enumerate(value):
-            check_json(item, "{}[{}]".format(path, i))
+            check_json(item, "{}[{}]".format(path, i), depth + 1)
         return
     if isinstance(value, dict):
         for key, item in value.items():
             if not isinstance(key, str):
                 raise ValueError("`{}`: key `{!r}` isn't a string.".format(path, key))
-            check_json(item, "{}[{!r}]".format(path, key))
+            check_json(item, "{}[{!r}]".format(path, key), depth + 1)
         return
     raise ValueError(
         "`{}`: `{}` isn't JSON-portable.".format(path, type(value).__name__)

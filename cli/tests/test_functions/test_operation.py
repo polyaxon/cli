@@ -1014,6 +1014,11 @@ class TestRemote(BaseTestCase):
         self._on_laptop()
         assert add(float("inf")) == float("inf")
         self.run.log_inputs.assert_called_once_with(async_req=False, b=1, timeout=10)
+        cyclic = []
+        cyclic.append(cyclic)
+        self._on_laptop()
+        assert add(cyclic, [])[0] is cyclic
+        self.run.log_inputs.assert_called_with(async_req=False, b=[], timeout=10)
         # A local call's artifact is the caller's file
         self._on_laptop()
         assert save("model.pt").path == "model.pt"
