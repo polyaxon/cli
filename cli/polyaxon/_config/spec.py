@@ -17,7 +17,11 @@ from polyaxon.exceptions import (
 
 class ConfigSpec(_ConfigSpec):
     _SCHEMA_EXCEPTION = PolyaxonSchemaError
-    _ALLOW_FILES = to_bool(os.environ.get(ENV_KEYS_CONFIG_ALLOW_FILES, True))
+
+    @property
+    def _ALLOW_FILES(self) -> bool:
+        # Read on use: a server's settings can set it after this module is imported
+        return to_bool(os.environ.get(ENV_KEYS_CONFIG_ALLOW_FILES, True))
 
     @classmethod
     def get_public_registry(cls):
