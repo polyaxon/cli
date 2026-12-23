@@ -155,6 +155,15 @@ class BaseResolver:
             )
         )
 
+    def resolve_service_params(self):
+        self.compiled_operation = (
+            CompiledOperationSpecification.apply_run_service_params(
+                config=self.compiled_operation,
+                contexts=self.globals,
+                param_spec=self.param_spec,
+            )
+        )
+
     def resolve_presets(self):
         pass
 
@@ -289,6 +298,7 @@ class BaseResolver:
         self.resolve_presets()
         self.resolve_agent()
         self.resolve_connections_params()
+        self.resolve_service_params()
         self.apply_operation_contexts()
         self.resolve_io()
         self.resolve_init_refs()

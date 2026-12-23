@@ -205,6 +205,30 @@ class CompiledOperationSpecification(BaseSpecification):
         return config
 
     @classmethod
+    def apply_run_service_params(
+        cls,
+        config: V1CompiledOperation,
+        contexts: Optional[Dict] = None,
+        param_spec: Dict[str, ParamSpec] = None,
+    ) -> V1CompiledOperation:
+        # The runs of a matrix or a schedule fill in their own
+        if config.has_pipeline or not config.is_service_run:
+            return config
+        if not param_spec:
+            param_spec = cls.calculate_context_spec(config=config, contexts=contexts)
+        # The url of the service is built from these fields
+        config.run.ports = PolyaxonfileParser.parse_section(
+            config.run.ports, param_spec=param_spec, parse_params=True
+        )
+        config.run.rewrite_path = PolyaxonfileParser.parse_section(
+            config.run.rewrite_path, param_spec=param_spec, parse_params=True
+        )
+        config.run.is_external = PolyaxonfileParser.parse_section(
+            config.run.is_external, param_spec=param_spec, parse_params=True
+        )
+        return config
+
+    @classmethod
     def apply_params(
         cls,
         config: V1CompiledOperation,

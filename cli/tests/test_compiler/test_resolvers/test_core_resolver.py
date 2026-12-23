@@ -16,7 +16,10 @@ from polyaxon._connections import (
 from polyaxon._flow.operations.compiled_operation import V1CompiledOperation
 from polyaxon._flow.run.enums import V1RunKind
 from polyaxon._managers.agent import AgentConfigManager
-from polyaxon._polyaxonfile import CompiledOperationSpecification
+from polyaxon._polyaxonfile import (
+    CompiledOperationSpecification,
+    OperationSpecification,
+)
 from polyaxon._polyaxonfile.specs import kinds
 from polyaxon._schemas.agent import AgentConfig
 from polyaxon._utils.test_utils import BaseTestCase
@@ -351,3 +354,84 @@ class TestResolver(BaseTestCase):
                     "workers": {"small": replica(connections=["missing"])},
                 }
             )
+
+    def test_resolve_service_url_from_params(self):
+        settings.AGENT_CONFIG = AgentConfig(
+            namespace="foo",
+            artifacts_store=V1Connection(
+                name="store",
+                kind=V1ConnectionKind.S3,
+                schema_=V1BucketConnection(bucket="s3//:store"),
+            ),
+        )
+
+        def resolve(ports, params, matrix=None):
+            operation = OperationSpecification.read(
+                {
+                    "version": 1.1,
+                    "kind": kinds.OPERATION,
+                    "params": params,
+                    "matrix": matrix,
+                    "component": {
+                        "inputs": [
+                            {"name": "port", "type": "int", "value": 6006},
+                            {"name": "rewrite", "type": "bool", "value": False},
+                            {"name": "external", "type": "bool", "value": False},
+                        ],
+                        "run": {
+                            "kind": V1RunKind.SERVICE,
+                            "ports": ports,
+                            "rewritePath": "{{ rewrite }}",
+                            "isExternal": "{{ external }}",
+                            "container": {
+                                "image": "test",
+                                "args": [
+                                    "{{ port }}",
+                                    "{{ globals.ports[0] }}",
+                                    "{{ globals.base_url }}",
+                                ],
+                            },
+                        },
+                    },
+                }
+            )
+            resolver = BaseResolver(
+                run=None,
+                compiled_operation=OperationSpecification.compile_operation(operation),
+                owner_name="user",
+                project_name="p1",
+                project_uuid=None,
+                run_name="j1",
+                run_uuid="uuid",
+                run_path="test",
+                params=operation.params,
+            )
+            return resolver.resolve().run
+
+        for ports in (["{{ port }}"], "{{ [port] }}"):
+            for params, port in (({}, 6006), ({"port": {"value": 7007}}, 7007)):
+                with self.subTest(ports=ports, params=params):
+                    run = resolve(ports, params)
+                    assert run.ports == [port]
+                    assert run.container.args == [
+                        str(port),
+                        str(port),
+                        "/services/v1/foo/user/p1/runs/uuid/{}".format(port),
+                    ]
+
+        for rewrite, external, service in (
+            (True, False, "rewrite-services"),
+            (False, True, "external"),
+            (True, True, "rewrite-external"),
+        ):
+            with self.subTest(rewrite=rewrite, external=external):
+                params = {
+                    "rewrite": {"value": rewrite},
+                    "external": {"value": external},
+                }
+                url = resolve(["{{ port }}"], params).container.args[-1]
+                assert url == "/{}/v1/foo/user/p1/runs/uuid/6006".format(service)
+
+        # Only the trials of a matrix know their port
+        matrix = {"kind": "mapping", "values": [{"port": 7007}]}
+        assert resolve(["{{ port }}"], {}, matrix).ports == ["{{ port }}"]

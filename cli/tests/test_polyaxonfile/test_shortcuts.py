@@ -1829,6 +1829,9 @@ class TestShortcuts(BaseTestCase):
             "replicas": "{{ replicas }}",
         }
         assert V1Polyaxonfile.from_dict({"service": refs}).service.to_dict() == refs
+        ports = ["{{ port }}", 9000]
+        service = V1Polyaxonfile.from_dict({"service": {"ports": ports}}).service
+        assert service.ports == ports
         # Root ports were replaced by the service section.
         with self.assertRaises(ValidationError):
             V1Polyaxonfile.from_dict({"ports": [8080]})

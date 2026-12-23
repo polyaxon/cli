@@ -1,7 +1,7 @@
 from typing import List, Optional, Union
 from typing_extensions import Literal
 
-from clipped.compact.pydantic import Field, StrictInt
+from clipped.compact.pydantic import Field
 from clipped.types.ref_or_obj import BoolOrRef, IntOrRef, RefField
 from polyaxon._flow.run.enums import V1RunKind
 from polyaxon._flow.run.job import V1Job
@@ -335,7 +335,7 @@ class V1Service(V1Job):
     _IDENTIFIER = V1RunKind.SERVICE
 
     kind: Literal[V1RunKind.SERVICE] = _IDENTIFIER
-    ports: Optional[Union[List[StrictInt], RefField]] = None
+    ports: Optional[Union[List[IntOrRef], RefField]] = None
     rewrite_path: Optional[BoolOrRef] = Field(alias="rewritePath", default=None)
     is_external: Optional[BoolOrRef] = Field(alias="isExternal", default=None)
     replicas: Optional[IntOrRef] = None
@@ -346,7 +346,7 @@ class V1ServiceShortcut(BaseSchemaModel):
 
     _IDENTIFIER = "service"
 
-    ports: Optional[Union[List[StrictInt], RefField]] = None
+    ports: Optional[Union[List[IntOrRef], RefField]] = None
     rewrite_path: Optional[BoolOrRef] = Field(alias="rewritePath", default=None)
     is_external: Optional[BoolOrRef] = Field(alias="isExternal", default=None)
     replicas: Optional[IntOrRef] = None
