@@ -166,6 +166,7 @@ class BaseConverter(
 
         init_connections = self.filter_connections_from_init(init=init)
 
+        plugins = self._resolve_shm(plugins=plugins, container=container)
         volumes = get_pod_volumes(
             plugins=plugins,
             artifacts_store=artifacts_store,

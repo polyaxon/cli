@@ -28,6 +28,7 @@ from polyaxon._env_vars.keys import (
 from polyaxon._flow.init import V1Init
 from polyaxon._flow.operations.compiled_operation import V1CompiledOperation
 from polyaxon._flow.plugins import V1Plugins
+from polyaxon._flow.run.container_shortcuts import SHM
 from polyaxon._k8s import k8s_schemas
 from polyaxon._runner.converter.common import constants
 from polyaxon._runner.converter.common.containers import ensure_container_name
@@ -486,6 +487,17 @@ class BaseConverter:
         name: str, mount_path: str, run_path: str
     ) -> VolumeMount:
         raise NotImplementedError
+
+    @staticmethod
+    def _resolve_shm(plugins: V1Plugins, container: Container) -> V1Plugins:
+        """Move `resources.shm` out of the container limits, where Kubernetes rejects
+        it, to the plugins. It replaces the deprecated `plugins.shm`.
+        """
+        resources = getattr(container, "resources", None)
+        if not isinstance(resources, dict):
+            resources = {"limits": getattr(resources, "limits", None)}
+        shm = (resources.get("limits") or {}).pop(SHM, plugins.shm)
+        return plugins.model_copy(update={"shm": shm})
 
     @staticmethod
     def _get_shm_context_mount() -> VolumeMount:

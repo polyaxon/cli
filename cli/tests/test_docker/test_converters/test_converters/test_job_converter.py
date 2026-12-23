@@ -631,3 +631,34 @@ class TestJobConverter(BaseConverterTest):
         )
 
         assert container == expected_container
+
+    def test_resources_shm_replaces_the_plugin(self):
+        for plugin, limits, mounted in (
+            (True, {}, True),
+            (False, {}, False),
+            (True, {"shm": 0}, False),
+            (False, {"shm": "2Gi"}, True),
+        ):
+            with self.subTest(plugin=plugin, limits=limits):
+                container = self.converter.get_replica_resource(
+                    plugins=V1Plugins.get_or_create(
+                        V1Plugins(
+                            shm=plugin, collect_logs=False, collect_artifacts=False
+                        )
+                    ),
+                    environment=None,
+                    volumes=None,
+                    init=None,
+                    sidecars=None,
+                    container=k8s_schemas.V1Container(
+                        name="test", image="foo", resources={"limits": limits}
+                    ),
+                    artifacts_store=None,
+                    connections=None,
+                    connection_by_names={},
+                    secrets=None,
+                    config_maps=None,
+                    kv_env_vars=None,
+                )[-1]
+                shm_mount = self.converter._get_shm_context_mount()
+                assert (shm_mount in (container.volume_mounts or [])) is mounted

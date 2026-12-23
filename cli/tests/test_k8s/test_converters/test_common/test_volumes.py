@@ -157,6 +157,12 @@ class TestVolumes(BaseTestCase):
         volume = get_shm_context_volume()
         assert volume.name == constants.VOLUME_MOUNT_SHM
         assert isinstance(volume.empty_dir, k8s_schemas.V1EmptyDirVolumeSource)
+        assert volume.empty_dir.medium == "Memory"
+        assert volume.empty_dir.size_limit is None
+
+        volume = get_shm_context_volume(size="2Gi")
+        assert volume.empty_dir.medium == "Memory"
+        assert volume.empty_dir.size_limit == "2Gi"
 
     def test_get_tools_bin_context_volume(self):
         volume = get_tools_bin_context_volume()

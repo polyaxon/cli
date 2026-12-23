@@ -1364,6 +1364,18 @@ class TestShortcuts(BaseTestCase):
             ({"memory": "512Mi..1Gi"}, {"memory": "512Mi"}, {"memory": "1Gi"}),
             ({"memory": "16Gi"}, {"memory": "16Gi"}, None),
             ({"memory": "1.1Ki..1126.4"}, {"memory": "1.1Ki"}, {"memory": "1126.4"}),
+            ({"disk": "50Gi"}, {"ephemeral-storage": "50Gi"}, None),
+            ({"disk": "50Gi.."}, {"ephemeral-storage": "50Gi"}, None),
+            ({"disk": "..100Gi"}, None, {"ephemeral-storage": "100Gi"}),
+            (
+                {"disk": "50Gi..100Gi"},
+                {"ephemeral-storage": "50Gi"},
+                {"ephemeral-storage": "100Gi"},
+            ),
+            ({"shm": "2Gi"}, None, {"shm": "2Gi"}),
+            ({"shm": 2 * 1024**3}, None, {"shm": "2147483648"}),
+            ({"shm": 0}, None, {"shm": 0}),
+            ({"shm": "0Gi"}, None, {"shm": 0}),
             ({"gpu": 1}, {"nvidia.com/gpu": 1}, {"nvidia.com/gpu": 1}),
             ({"gpu": "..2"}, None, {"nvidia.com/gpu": 2}),
             ({"gpu": "1..2"}, {"nvidia.com/gpu": 1}, {"nvidia.com/gpu": 2}),
@@ -1413,7 +1425,17 @@ class TestShortcuts(BaseTestCase):
             ({"gpu": "1.." + "9" * 20}, "unsupported value `{}`".format("9" * 20)),
             ({"nvidia.com/gpu": 1}, "spelled gpu"),
             ({"cpus": 1}, "Unknown resource `cpus`"),
-            ({"ephemeral-storage": "1Gi"}, "Unknown resource `ephemeral-storage`"),
+            ({"disk": "100Gi..50Gi"}, "request greater than its limit"),
+            ({"disk": "400m"}, "unsupported value `400m`"),
+            (
+                {"ephemeral-storage": "1Gi"},
+                "resources.ephemeral-storage is spelled disk",
+            ),
+            ({"shm": "1Gi..2Gi"}, "resources.shm must be a size such as 2Gi, or 0"),
+            ({"shm": "2gb"}, "resources.shm must be a size such as 2Gi, or 0"),
+            ({"shm": -1}, "resources.shm must be a size such as 2Gi, or 0"),
+            ({"shm": True}, "resources.shm must be a size such as 2Gi, or 0"),
+            ({"shm": False}, "resources.shm must be a size such as 2Gi, or 0"),
             ({"hugepages-2Mi": "1Gi"}, "Unknown resource `hugepages-2Mi`"),
         ):
             with self.subTest(resources=resources):
@@ -1708,6 +1730,27 @@ class TestShortcuts(BaseTestCase):
             "requests": {"cpu": "2"},
             "limits": {"cpu": "4"},
         }
+
+    def test_resources_shm_merges_with_the_other_limits(self):
+        for base, outer in (("2Gi", "4Gi"), ("2Gi", 0), (0, "4Gi")):
+            for strategy, expected in (
+                (PatchStrategy.POST_MERGE, {"memory": "8Gi", "shm": outer}),
+                (PatchStrategy.PRE_MERGE, {"memory": "8Gi", "shm": base}),
+                (PatchStrategy.REPLACE, {"shm": outer}),
+                (PatchStrategy.ISNULL, {"memory": "8Gi", "shm": base}),
+            ):
+                with self.subTest(base=base, outer=outer, strategy=strategy):
+                    compiled = _compile(
+                        {
+                            "patchStrategy": strategy,
+                            "resources": {"shm": outer},
+                            "component": {
+                                "container": {"image": "base:v1"},
+                                "resources": {"memory": "..8Gi", "shm": base},
+                            },
+                        }
+                    )
+                    assert compiled.run.container.resources == {"limits": expected}
 
     def test_service_compiles_like_a_native_service(self):
         container = {"image": "busybox:1.36", "command": ["httpd"]}

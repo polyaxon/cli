@@ -3,6 +3,7 @@ from typing import ClassVar, Optional, Set, Union
 from clipped.compact.pydantic import StrictStr
 from clipped.types.numbers import StrictIntOrFloat
 from clipped.utils.units import to_cpu_value, to_memory_bytes
+from polyaxon._flow.run.container_shortcuts import SHM
 from polyaxon._k8s.k8s_schemas import V1Container
 from polyaxon._schemas.base import BaseSchemaModel
 
@@ -21,6 +22,8 @@ class V1RunResources(BaseSchemaModel):
     _COST: ClassVar[str] = "cost"
 
     _VALUES: ClassVar[Set[str]] = {_MEMORY, _CPU, _GPU, _CUSTOM_RESOURCE, _COST}
+    # Sizes, not device counts: they would replace the count in queue quotas.
+    _NOT_CUSTOM: ClassVar[Set[str]] = {"ephemeral-storage", SHM}
 
     @classmethod
     def validate_memory(cls, value):
@@ -57,7 +60,7 @@ class V1RunResources(BaseSchemaModel):
                 result.cpu = v
             elif cls._GPU in k:
                 result.gpu = v
-            else:
+            elif k not in cls._NOT_CUSTOM:
                 result.custom = v
         # We only set limits if no requests is provided
         for k, v in limits.items():
@@ -67,7 +70,7 @@ class V1RunResources(BaseSchemaModel):
                 result.cpu = result.cpu if result.cpu else v
             elif cls._GPU in k:
                 result.gpu = result.gpu if result.gpu else v
-            elif not result.custom:
+            elif not result.custom and k not in cls._NOT_CUSTOM:
                 result.custom = v
 
         # Parse values

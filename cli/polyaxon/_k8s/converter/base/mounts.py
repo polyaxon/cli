@@ -70,8 +70,7 @@ class MountsMixin(BaseConverter):
     @staticmethod
     def _get_shm_context_mount() -> k8s_schemas.V1VolumeMount:
         """
-        Mount an tmpfs volume to /dev/shm.
-        This will set /dev/shm size to half of the RAM of node.
+        Mount a tmpfs volume to /dev/shm.
         By default, /dev/shm is very small, only 64MB.
         Some experiments will fail due to lack of share memory,
         such as some experiments running on Pytorch.

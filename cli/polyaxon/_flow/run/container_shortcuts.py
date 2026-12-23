@@ -22,10 +22,17 @@ EnvShortcut = Dict[StrictStr, StrictStr]
 ResourcesShortcut = Dict[StrictStr, Union[StrictInt, StrictFloat, StrictStr]]
 CONTAINER_SHORTCUT_FIELDS = ("cmd", "env", "resources")
 
-_GPU = "gpu"
-_NVIDIA_GPU = "nvidia.com/gpu"
+# A container limit in the spec; the converters use it for the /dev/shm volume.
+SHM = "shm"
+
 _MAX_INT = 2**63  # Kubernetes quantities and orjson stop at 64-bit integers.
-_QUANTITIES = {"cpu": is_cpu_value, "memory": is_memory_value}
+_QUANTITIES = {
+    "cpu": is_cpu_value,
+    "memory": is_memory_value,
+    "disk": is_memory_value,
+}
+# Kubernetes names are not keys: two spellings of one resource would not merge.
+_K8S_NAMES = {"gpu": "nvidia.com/gpu", "disk": "ephemeral-storage"}
 
 
 def _is_count(value: str) -> bool:
@@ -37,6 +44,14 @@ def _parse_resource(key: str, value) -> Tuple:
     is_count = key not in _QUANTITIES
     is_valid = _QUANTITIES.get(key, _is_count)
     error = "resources.{} {}".format
+
+    if key == SHM:
+        size = str(value).strip()
+        if not is_memory_value(size):
+            raise ValueError(
+                error(key, "must be a size such as 2Gi, or 0 to disable it.")
+            )
+        return None, size if parse_quantity(size) else 0
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         raise ValueError(error(key, "must be a number or a range such as 1..2."))
     if not isinstance(value, str):
@@ -75,7 +90,7 @@ def lower_resources(resources: Dict) -> Dict:
     """Container `requests`/`limits` of the resources shortcut; empty sides omitted."""
     lowered = {"requests": {}, "limits": {}}
     for key, value in resources.items():
-        name = _NVIDIA_GPU if key == _GPU else key
+        name = _K8S_NAMES.get(key, key)
         for side, quantity in zip(lowered, _parse_resource(key, value)):
             if quantity is not None:
                 lowered[side][name] = quantity
@@ -121,15 +136,16 @@ class ContainerShortcutsMixin(BaseSchemaModel):
             return resources
         if not isinstance(resources, Mapping):
             raise ValueError("resources must be a mapping of resource names to values.")
-        if _NVIDIA_GPU in resources:
-            raise ValueError("resources.nvidia.com/gpu is spelled gpu.")
+        for key, name in _K8S_NAMES.items():
+            if name in resources:
+                raise ValueError("resources.{} is spelled {}.".format(name, key))
         for key, value in resources.items():
-            if key not in ("cpu", "memory", _GPU) and not (
+            if key not in (*_QUANTITIES, "gpu", SHM) and not (
                 isinstance(key, str) and "/" in key
             ):
                 raise ValueError(
-                    "Unknown resource `{}`; use cpu, memory, gpu, or an extended "
-                    "resource such as google.com/tpu.".format(key)
+                    "Unknown resource `{}`; use cpu, memory, gpu, disk, shm, or an "
+                    "extended resource such as google.com/tpu.".format(key)
                 )
             _parse_resource(key, value)
         return resources

@@ -24,7 +24,7 @@ class V1Plugins(BaseSchemaModel):
     Args:
         auth: bool, optional, default: True
         docker: bool, optional, default: False
-        shm: bool, optional, default: True
+        shm: bool, optional (**Deprecated**: please see resources.shm)
         tmux: bool, optional, default: False
         sandbox: bool, optional, default: False
         ssh: bool, optional, default: False
@@ -44,7 +44,6 @@ class V1Plugins(BaseSchemaModel):
     >>> plugins:
     >>>   auth:
     >>>   docker:
-    >>>   shm:
     >>>   tmux:
     >>>   sandbox:
     >>>   ssh:
@@ -66,7 +65,6 @@ class V1Plugins(BaseSchemaModel):
     >>> plugins = V1Plugins(
     >>>     auth=False,
     >>>     docker=True,
-    >>>     shm=True,
     >>>     tmux=True,
     >>>     sandbox=True,
     >>>     ssh=True,
@@ -129,20 +127,11 @@ class V1Plugins(BaseSchemaModel):
 
     ### shm
 
-    <blockquote className="light">This plugin is enabled by default.</blockquote>
+    > **Deprecated**: Please use
+    > [`resources.shm`](/docs/references/polyaxonfile/specification/shortcuts/#shm) instead.
 
-    This plugin mounts an tmpfs volume to /dev/shm.
-    This will set /dev/shm size to half of the RAM of node.
-    By default, /dev/shm is very small, only 64MB.
-    Some experiments/jobs will fail due to the lack of shared memory,
-    such as some experiments running on Pytorch.
-
-    To disable this plugin:
-
-    ```yaml
-    >>> plugins:
-    >>>   shm: false
-    ```
+    Setting `shm: false` is the same as `resources.shm: 0`. When both are set,
+    `resources.shm` is used.
 
     ### tmux
 

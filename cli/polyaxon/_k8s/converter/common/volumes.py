@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Optional, Union
 
 from polyaxon._connections import V1Connection, V1ConnectionResource
 from polyaxon._contexts import paths as ctx_paths
@@ -96,17 +96,20 @@ def get_connections_context_volume(name: str) -> k8s_schemas.V1Volume:
     return get_volume(volume=name)
 
 
-def get_shm_context_volume() -> k8s_schemas.V1Volume:
+def get_shm_context_volume(size: Union[bool, str] = True) -> k8s_schemas.V1Volume:
     """
-    Mount an tmpfs volume to /dev/shm.
-    This will set /dev/shm size to half of the RAM of node.
+    Mount a tmpfs volume to /dev/shm.
+    Without a size, Kubernetes uses the smaller of the pod's memory limit
+    and the node's allocatable memory.
     By default, /dev/shm is very small, only 64MB.
     Some experiments will fail due to lack of share memory,
     such as some experiments running on Pytorch.
     """
     return k8s_schemas.V1Volume(
         name=constants.VOLUME_MOUNT_SHM,
-        empty_dir=k8s_schemas.V1EmptyDirVolumeSource(medium="Memory"),
+        empty_dir=k8s_schemas.V1EmptyDirVolumeSource(
+            medium="Memory", size_limit=None if size is True else size
+        ),
     )
 
 

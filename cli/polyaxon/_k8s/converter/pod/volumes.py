@@ -110,7 +110,7 @@ def get_pod_volumes(
 
     # Add utils contexts
     if plugins and plugins.shm:
-        volumes.append(get_shm_context_volume())
+        volumes.append(get_shm_context_volume(size=plugins.shm))
     if plugins and plugins.auth:
         volumes.append(get_configs_context_volume())
     if plugins and plugins.docker:

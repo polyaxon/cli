@@ -13,6 +13,7 @@ from polyaxon._env_vars.keys import ENV_KEYS_RUN_INSTANCE
 from polyaxon._flow.init import V1Init
 from polyaxon._flow.plugins import V1Plugins
 from polyaxon._k8s import k8s_schemas
+from polyaxon._k8s.converter.converters import CONVERTERS
 from polyaxon._polyaxonfile.specs import (
     CompiledOperationSpecification,
     OperationSpecification,
@@ -25,6 +26,7 @@ from polyaxon._schemas.types import (
     V1TensorboardType,
 )
 from polyaxon._services.values import PolyaxonServices
+from polyaxon._vendor.k8s.serialization import sanitize_for_serialization
 from tests.test_k8s.test_converters.base import BaseConverterTest
 from traceml.artifacts import V1ArtifactKind
 
@@ -786,3 +788,86 @@ class TestJobConverter(BaseConverterTest):
         )
 
         assert container == expected_container
+
+    def test_resources_shm_sets_the_volume_of_each_role(self):
+        def get_role(**shm):
+            return {
+                "container": {"image": "foo"},
+                "resources": {"memory": "..8Gi", **shm},
+            }
+
+        def get_spec(run, **plugins):
+            plugins = {"collectArtifacts": False, "collectLogs": False, **plugins}
+            compiled = OperationSpecification.compile_operation(
+                OperationSpecification.read({"run": run, "plugins": plugins})
+            )
+            compiled = CompiledOperationSpecification.apply_operation_contexts(compiled)
+            compiled = CompiledOperationSpecification.apply_runtime_contexts(compiled)
+            # Agents read the compiled content
+            compiled = CompiledOperationSpecification.read(compiled.to_json())
+            resource = CONVERTERS[compiled.run.kind](
+                owner_name="owner-name",
+                project_name="project-name",
+                run_name="run-name",
+                run_uuid="run_uuid",
+                polyaxon_init=V1PolyaxonInitContainer(image="foo/init", image_tag=""),
+            ).get_resource(
+                compiled_operation=compiled,
+                artifacts_store=None,
+                connection_by_names={},
+                secrets=[],
+                config_maps=[],
+            )
+            return sanitize_for_serialization(resource)
+
+        def get_job(plugins=None, **shm):
+            run = {"kind": "job", **get_role(**shm)}
+            return get_spec(run, **(plugins or {}))["batchJobSpec"]
+
+        pytorch = get_spec(
+            {
+                "kind": "pytorchjob",
+                "master": {"replicas": 1, **get_role()},
+                "worker": {"replicas": 2, **get_role(shm="4Gi")},
+            }
+        )["pytorchJobSpec"]["replicaSpecs"]
+        ray = get_spec(
+            {
+                "kind": "raycluster",
+                "head": get_role(shm=0),
+                "workers": {
+                    "small": {"replicas": 1, **get_role(shm="2Gi")},
+                    "large": {"replicas": 1, **get_role(shm="8Gi")},
+                },
+            }
+        )["rayClusterSpec"]
+        uncapped = {"medium": "Memory"}
+        for name, role, empty_dir in (
+            ("job", get_job(), uncapped),
+            ("job 0", get_job(shm=0), None),
+            ("job size", get_job(shm="2Gi"), {**uncapped, "sizeLimit": "2Gi"}),
+            ("plugin false", get_job({"shm": False}), None),
+            (
+                "plugin false, size",
+                get_job({"shm": False}, shm="2Gi"),
+                {**uncapped, "sizeLimit": "2Gi"},
+            ),
+            ("plugin true, 0", get_job({"shm": True}, shm=0), None),
+            ("master", pytorch["Master"], uncapped),
+            ("worker", pytorch["Worker"], {**uncapped, "sizeLimit": "4Gi"}),
+            ("head", ray["head"], None),
+            ("small", ray["workers"][0], {**uncapped, "sizeLimit": "2Gi"}),
+            ("large", ray["workers"][1], {**uncapped, "sizeLimit": "8Gi"}),
+        ):
+            with self.subTest(role=name):
+                spec = role["template"]["spec"]
+                volumes = [
+                    v["emptyDir"]
+                    for v in spec.get("volumes") or []
+                    if v["name"] == "shm"
+                ]
+                assert volumes == ([empty_dir] if empty_dir else [])
+                container = spec["containers"][0]
+                assert container["resources"] == {"limits": {"memory": "8Gi"}}
+                mounts = [m["mountPath"] for m in container.get("volumeMounts") or []]
+                assert mounts.count("/dev/shm") == len(volumes)

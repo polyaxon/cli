@@ -148,6 +148,23 @@ class TestRunResources(BaseTestCase):
         )
         assert V1RunResources.from_container(container) == expected
 
+    def test_sizes_are_not_custom_resources(self):
+        tpu, disk = ("google.com/tpu", 8), ("ephemeral-storage", "100Gi")
+        shm = ("shm", 2 * 1024**3)
+        for side in ("requests", "limits"):
+            for entries, custom in (
+                ((tpu, disk), 8),
+                ((disk, tpu), 8),
+                ((disk,), 0),
+                ((tpu, shm), 8),
+                ((shm, tpu), 8),
+                ((shm,), 0),
+                ((("ephemeral-storage", 100 * 1024**3),), 0),
+            ):
+                with self.subTest(side=side, entries=entries):
+                    container = k8s_schemas.V1Container(resources={side: dict(entries)})
+                    assert V1RunResources.from_container(container).custom == custom
+
     def test_add(self):
         c1 = V1RunResources(memory=0, cpu=0, gpu=0, custom=0, cost=0)
         c2 = V1RunResources(memory=0, cpu=0, gpu=0, custom=0, cost=0)

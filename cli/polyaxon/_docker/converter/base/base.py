@@ -224,6 +224,7 @@ class BaseConverter(
 
         init_connections = self.filter_connections_from_init(init=init)
 
+        plugins = self._resolve_shm(plugins=plugins, container=container)
         init_containers = self.get_init_containers(
             polyaxon_init=self.polyaxon_init,
             plugins=plugins,
