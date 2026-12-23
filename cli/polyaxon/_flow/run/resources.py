@@ -85,7 +85,8 @@ class V1RunResources(BaseSchemaModel):
             return self
 
         def _get_value(v1, v2):
-            return v1 or 0 + v2 or 0
+            # Rounded to nano units: 0.1 + 0.2 would not fit a quota of 0.3
+            return round((v1 or 0) + (v2 or 0), 9)
 
         return V1RunResources(
             memory=_get_value(self.memory, other.memory),

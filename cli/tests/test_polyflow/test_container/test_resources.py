@@ -1,5 +1,6 @@
 import pytest
 
+from polyaxon._flow.operations import V1CompiledOperation
 from polyaxon._flow.run.resources import V1RunResources
 from polyaxon._k8s import k8s_schemas
 from polyaxon._utils.test_utils import BaseTestCase
@@ -178,3 +179,58 @@ class TestRunResources(BaseTestCase):
         c2.custom = 3
 
         assert c1 + c2 == V1RunResources(cpu=1.1, gpu=2, memory=0.5, cost=100, custom=3)
+
+    def test_add_same_fields(self):
+        c1 = V1RunResources(memory=1, cpu=0.5, gpu=1, custom=2, cost=3)
+        c2 = V1RunResources(memory=2, cpu=1.5, gpu=4, custom=8, cost=1)
+        assert c1 + c2 == V1RunResources(memory=3, cpu=2, gpu=5, custom=10, cost=4)
+
+        # Queues compare the exact sum with their quota
+        cpu = V1RunResources(cpu=0.1)
+        assert (cpu + cpu + cpu).cpu == 0.3
+
+    def test_run_resources_count_every_replica(self):
+        container = {
+            "image": "foo",
+            "resources": {
+                "requests": {"cpu": 2, "memory": "1Gi"},
+                "limits": {"nvidia.com/gpu": 1, "google.com/tpu": 4},
+            },
+        }
+        one, four = ({"replicas": n, "container": container} for n in (1, 4))
+        for run, replicas in (
+            ({"kind": "job", "container": container}, 1),
+            ({"kind": "pytorchjob", "worker": four}, 4),
+            ({"kind": "pytorchjob", "master": one, "worker": four}, 5),
+            (
+                {
+                    "kind": "tfjob",
+                    "chief": one,
+                    "ps": one,
+                    "worker": four,
+                    "evaluator": one,
+                },
+                7,
+            ),
+            ({"kind": "mpijob", "launcher": one, "worker": four}, 5),
+            ({"kind": "daskcluster", "scheduler": one, "worker": four}, 5),
+            (
+                {
+                    "kind": "raycluster",
+                    "head": {"container": container},
+                    "workers": {"small": one, "large": four},
+                },
+                6,
+            ),
+        ):
+            with self.subTest(run=run):
+                config = V1CompiledOperation.read(
+                    {"version": 1.1, "kind": "compiled_operation", "run": run}
+                )
+                assert config.run.get_resources() == V1RunResources(
+                    cpu=2 * replicas,
+                    memory=1024**3 * replicas,
+                    gpu=replicas,
+                    custom=4 * replicas,
+                    cost=0,
+                )
