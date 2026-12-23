@@ -32,7 +32,7 @@ from polyaxon._polyaxonfile.specs import compose_polyaxonfile
 from polyaxon._utils.test_utils import BaseTestCase
 from polyaxon._vendor.k8s.quantity import parse_quantity
 from polyaxon.exceptions import PolyaxonfileError, PolyaxonValidationError
-from polyaxon.schemas import V1DagShortcut, V1Operation
+from polyaxon.schemas import V1DagShortcut, V1Job, V1Operation
 
 
 SECRET = {"secretKeyRef": {"name": "secrets", "key": "token"}}
@@ -67,6 +67,18 @@ def _env(container):
 
 def _compile(source):
     return OperationSpecification.compile_operation(read_polyaxonfile(deepcopy(source)))
+
+
+def _use_kubernetes(source):
+    """The same source with every `environment` section named `kubernetes`."""
+    if isinstance(source, dict):
+        return {
+            "kubernetes" if key == "environment" else key: _use_kubernetes(value)
+            for key, value in source.items()
+        }
+    if isinstance(source, list):
+        return [_use_kubernetes(value) for value in source]
+    return source
 
 
 @pytest.mark.polyaxonfile_mark
@@ -2589,3 +2601,113 @@ class TestShortcuts(BaseTestCase):
                 )
         assert "name" in str(error.exception.__cause__)
         read_from_url.assert_not_called()
+
+    def test_kubernetes_compiles_like_environment(self):
+        container = {"image": "foo"}
+        # A Kubernetes type, which is not written out like a plain value
+        toleration = {"key": "gpu", "operator": "Exists"}
+        section = {"environment": {"tolerations": [toleration]}}
+        role = {"container": container, **section}
+        job = {"kind": "job", "container": container}
+        roles = {
+            "kind": "pytorchjob",
+            "master": {"container": container},
+            "worker": {"container": container},
+        }
+        for source in (
+            role,
+            {"run": {"kind": "job", **role}},
+            {"run": {"kind": "service", **role}},
+            {"run": {"kind": "tfjob", "chief": role, "worker": role}},
+            {"run": {"kind": "pytorchjob", "master": role, "worker": role}},
+            {"run": {"kind": "mpijob", "launcher": role, "worker": role}},
+            {"run": {"kind": "daskcluster", "scheduler": role, "worker": role}},
+            {"run": {"kind": "raycluster", "head": role, "workers": {"small": role}}},
+            {
+                "run": {
+                    "kind": "dag",
+                    "operations": [{"name": "a", "component": {"run": job}, **section}],
+                    **section,
+                }
+            },
+            {"run": job, "runPatch": section},
+            {"run": roles, **section},
+            {"run": roles, "runPatch": {"worker": section}},
+            {"run": {**job, "environment": "{{ params.env }}"}},
+        ):
+            with self.subTest(source=source):
+                expected = _compile(source).to_dict()
+                renamed = _use_kubernetes(source)
+                config = read_polyaxonfile(deepcopy(renamed))
+                compiled = OperationSpecification.compile_operation(config).to_dict()
+                assert compiled != expected
+                assert compiled == _use_kubernetes(expected)
+                assert orjson_loads(config.to_source_json()) == renamed
+
+    def test_kubernetes_and_environment_cannot_both_be_set(self):
+        job = {"kind": "job", "container": {"image": "foo"}}
+        values = {"nodeSelector": {"gpu": "a100"}}
+        both = {"environment": values, "kubernetes": values}
+        for source in (
+            {"container": {"image": "foo"}, **both},
+            {"run": {**job, **both}},
+            {"run": {"kind": "dag", "operations": [], **both}},
+            {"run": job, "runPatch": both},
+        ):
+            with self.subTest(source=source):
+                with self.assertRaisesRegex(ValidationError, "set only one"):
+                    _compile(source)
+        with self.assertRaisesRegex(ValidationError, "set only one"):
+            validate_shortcuts(both)
+
+        for name, other in (tuple(both), tuple(reversed(both))):
+            with self.subTest(name=name):
+                run = V1Job(**{name: values})
+                with self.assertRaisesRegex(ValidationError, "set only one"):
+                    setattr(run, other, values)
+                # Null counts as not set.
+                compiled = _compile({"run": {**job, name: values, other: None}})
+                assert compiled.run.get_kubernetes().to_dict() == values
+
+    def test_kubernetes_and_environment_merge_across_layers(self):
+        base = {"nodeSelector": {"pool": "base"}, "labels": {"a": "b"}}
+        new = {"nodeSelector": {"pool": "new", "gpu": "a100"}}
+        node_selectors = {
+            PatchStrategy.POST_MERGE: {"pool": "new", "gpu": "a100"},
+            PatchStrategy.PRE_MERGE: {"pool": "base", "gpu": "a100"},
+            PatchStrategy.REPLACE: {"pool": "new", "gpu": "a100"},
+            PatchStrategy.ISNULL: {"pool": "base"},
+        }
+        names = ("environment", "kubernetes")
+        for strategy, in_run_patch, base_name, new_name in product(
+            PatchStrategy, (False, True), names, names
+        ):
+            layers = [{base_name: base}, {new_name: new}]
+            if in_run_patch:
+                layers = [{"runPatch": layer} for layer in layers]
+            source = {"container": {"image": "foo"}, **layers[0]}
+            preset = {"isPreset": True, "patchStrategy": strategy.value, **layers[1]}
+            # `kubernetes` wins if any layer uses it.
+            name = max(base_name, new_name)
+            with self.subTest(source=source, preset=preset):
+                merged = patch_polyaxonfile(
+                    read_polyaxonfile(deepcopy(source)), [deepcopy(preset)]
+                )
+                saved = merged.to_source_json()
+                assert [key for key in names if f'"{key}"' in saved] == [name]
+                for compiled in (
+                    OperationSpecification.compile_operation(merged),
+                    CompiledOperationSpecification.apply_preset(
+                        _compile(source), deepcopy(preset)
+                    ),
+                ):
+                    run = compiled.to_dict()["run"]
+                    assert {key: run[key] for key in names if key in run} == {
+                        name: {**base, "nodeSelector": node_selectors[strategy]}
+                    }
+
+        # The patch itself does not change.
+        run_patch = V1Job(environment=new)
+        run = V1Job(kubernetes=base).patch(run_patch)
+        assert run == V1Job(kubernetes={**base, **new})
+        assert run_patch == V1Job(environment=new)

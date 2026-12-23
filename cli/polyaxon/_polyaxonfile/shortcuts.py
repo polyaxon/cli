@@ -15,6 +15,7 @@ SHORTCUT_KEYS = {
     Sections.ENV,
     Sections.RESOURCES,
     Sections.ENVIRONMENT,
+    Sections.KUBERNETES,
     Sections.INIT,
     Sections.CONNECTIONS,
     Sections.SIDECARS,

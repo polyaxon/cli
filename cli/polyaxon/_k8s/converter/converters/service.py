@@ -39,7 +39,7 @@ class ServiceConverter(ServiceMixin, BaseConverter):
         ports = self._get_service_ports(service.ports, plugins)
         replica_spec = self.get_replica_resource(
             plugins=plugins,
-            environment=service.environment,
+            environment=service.get_kubernetes(),
             volumes=service.volumes,
             init=service.init,
             sidecars=service.sidecars,

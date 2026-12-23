@@ -13,7 +13,7 @@ from clipped.compact.pydantic import (
 )
 from clipped.config.patch_strategy import PatchStrategy
 from clipped.utils.units import is_cpu_value, is_memory_value
-from polyaxon._schemas.base import BaseSchemaModel
+from polyaxon._flow.environment import KubernetesSectionMixin
 from polyaxon._vendor.k8s.quantity import parse_quantity
 
 
@@ -97,7 +97,7 @@ def lower_resources(resources: Dict) -> Dict:
     return {side: values for side, values in lowered.items() if values}
 
 
-class ContainerShortcutsMixin(BaseSchemaModel):
+class ContainerShortcutsMixin(KubernetesSectionMixin):
     """Models declare the fields in place to preserve their serialized field order."""
 
     @field_validator("cmd", check_fields=False, **validation_after)

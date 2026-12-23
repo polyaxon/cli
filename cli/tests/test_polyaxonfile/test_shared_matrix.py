@@ -1,4 +1,5 @@
 from copy import deepcopy
+from itertools import product
 import pytest
 
 from clipped.compact.pydantic import ValidationError
@@ -244,8 +245,8 @@ class TestSharedMatrix(BaseTestCase):
             "isApproved": True,
             "skipOnUpstreamSkip": True,
         }
-        for strategy in PatchStrategy:
-            with self.subTest(strategy=strategy):
+        for strategy, section in product(PatchStrategy, ("environment", "kubernetes")):
+            with self.subTest(strategy=strategy, section=section):
                 layer = {
                     **parent_fields,
                     "patchStrategy": strategy,
@@ -257,7 +258,7 @@ class TestSharedMatrix(BaseTestCase):
                     "strictParams": True,
                     "run": {"kind": "service", "container": {"image": "source:v1"}},
                     "service": {"ports": [8080]},
-                    "environment": {"nodeSelector": {"pool": "root"}},
+                    section: {"nodeSelector": {"pool": "root"}},
                     "init": [{"container": {"name": "root", "image": "root:v1"}}],
                     "connections": ["root"],
                     "sidecars": [{"name": "root", "image": "root:v1"}],
@@ -311,6 +312,7 @@ class TestSharedMatrix(BaseTestCase):
                         "resources",
                         "service",
                         "environment",
+                        "kubernetes",
                         "init",
                         "connections",
                         "sidecars",

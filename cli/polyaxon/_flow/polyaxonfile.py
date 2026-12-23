@@ -291,6 +291,7 @@ class V1Polyaxonfile(
     | `env` | `run.container.env` | 2.18.0 |
     | `resources` | `run.container.resources` | 2.18.0 |
     | `environment`, `init`, `connections`, `sidecars`, `volumes` | `run.<same name>` | 2.18.0 |
+    | `kubernetes` | `run.kubernetes` | 2.23.0 |
 
     ### dag
 
@@ -462,15 +463,18 @@ class V1Polyaxonfile(
     [`plugins.shm`](/docs/references/polyaxonfile/specification/plugins/#shm), and is used
     when both are set.
 
-    ### environment
+    ### kubernetes / environment
 
     > **Note**: Available in Polyaxon 2.18.0 and later.
 
     An [environment](/docs/references/polyaxonfile/specification/environment/) section
     patched into `run.environment`. Literal values only, see [Limits](#limits).
 
+    `kubernetes` and `environment` are two names for the same section, use one of them.
+    `kubernetes` is available in Polyaxon 2.23.0 and later.
+
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   nodeSelector:
     >>>     node-pool: gpu
     >>>   serviceAccountName: trainer
@@ -590,8 +594,8 @@ class V1Polyaxonfile(
      * Whole-field references such as `container: "{{ main }}"` are not supported for
        `container`, `sidecars`, or `volumes`, at the root or under `run`. Use templates
        inside the object instead, for example `container: {image: "{{ image }}"}`.
-       For `environment`, `init`, and `connections`, whole-field references stay under
-       `run`.
+       For `environment`, `kubernetes`, `init`, and `connections`, whole-field
+       references stay under `run`.
      * Sidecars or volumes with the same `name` but different content are both kept;
        Kubernetes then rejects the duplicate names.
     """
@@ -607,6 +611,7 @@ class V1Polyaxonfile(
         "component",
         "termination",
         "environment",
+        "kubernetes",
         "init",
     }
     _FIELDS_MANUAL_PATCH = [
@@ -635,6 +640,7 @@ class V1Polyaxonfile(
     resources: Optional[ResourcesShortcut] = None
     # Literal native runtime values; whole-field references stay under `run`.
     environment: Optional[V1Environment] = None
+    kubernetes: Optional[V1Environment] = None
     init: Optional[List[V1Init]] = None
     connections: Optional[List[StrictStr]] = None
     sidecars: Optional[List[k8s_schemas.V1Container]] = None
@@ -777,7 +783,14 @@ class V1Polyaxonfile(
         run = _apply_container_shortcuts(
             run, self.cmd, self.env, self.resources, strategy
         )
-        for field in ("environment", "init", "connections", "sidecars", "volumes"):
+        for field in (
+            "environment",
+            "kubernetes",
+            "init",
+            "connections",
+            "sidecars",
+            "volumes",
+        ):
             value = getattr(self, field)
             if value is not None:
                 run = _patch_run(run, {field: value}, strategy)
@@ -993,6 +1006,7 @@ class V1Component(V1Polyaxonfile):
         env: Dict[str, str], optional
         resources: Dict[str, Union[str, int, float]], optional
         environment: [V1Environment](/docs/references/polyaxonfile/specification/environment/), optional
+        kubernetes: [V1Kubernetes](/docs/references/polyaxonfile/specification/environment/), optional
         init: List[[V1Init](/docs/references/polyaxonfile/specification/init/)], optional
         connections: List[str], optional
         sidecars: List[[sidecar containers](/docs/references/polyaxonfile/specification/sidecars/)], optional
@@ -1035,7 +1049,7 @@ class V1Component(V1Polyaxonfile):
     >>>   cmd:
     >>>   env:
     >>>   resources:
-    >>>   environment:
+    >>>   environment:  # or kubernetes
     >>>   init:
     >>>   connections:
     >>>   sidecars:
@@ -1470,6 +1484,7 @@ class V1Operation(V1Polyaxonfile):
         env: Dict[str, str], optional
         resources: Dict[str, Union[str, int, float]], optional
         environment: [V1Environment](/docs/references/polyaxonfile/specification/environment/), optional
+        kubernetes: [V1Kubernetes](/docs/references/polyaxonfile/specification/environment/), optional
         init: List[[V1Init](/docs/references/polyaxonfile/specification/init/)], optional
         connections: List[str], optional
         sidecars: List[[sidecar containers](/docs/references/polyaxonfile/specification/sidecars/)], optional
@@ -1518,7 +1533,7 @@ class V1Operation(V1Polyaxonfile):
     >>>   cmd:
     >>>   env:
     >>>   resources:
-    >>>   environment:
+    >>>   environment:  # or kubernetes
     >>>   init:
     >>>   connections:
     >>>   sidecars:
@@ -1603,7 +1618,7 @@ class V1Operation(V1Polyaxonfile):
     ```yaml
     >>> isPreset: true
     >>> runPatch:
-    >>>   environment:
+    >>>   environment:  # or kubernetes
     >>>     nodeSelector:
     >>>       node_label: node_value
     ```

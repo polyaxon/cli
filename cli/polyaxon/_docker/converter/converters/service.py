@@ -26,7 +26,7 @@ class ServiceConverter(ServiceMixin, BaseConverter):
         kv_env_vars = compiled_operation.get_env_io()
         return self.get_replica_resource(
             plugins=plugins,
-            environment=service.environment,
+            environment=service.get_kubernetes(),
             volumes=service.volumes,
             init=service.init,
             sidecars=service.sidecars,

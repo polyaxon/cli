@@ -38,7 +38,7 @@ class RayClusterConverter(RayClusterMixin, BaseConverter):
                 custom["ray_start_params"] = replica.ray_start_params
             return self.get_replica_resource(
                 plugins=plugins,
-                environment=replica.environment,
+                environment=replica.get_kubernetes(),
                 volumes=replica.volumes or [],
                 init=replica.init or [],
                 sidecars=replica.sidecars or [],

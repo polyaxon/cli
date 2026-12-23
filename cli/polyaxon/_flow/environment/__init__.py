@@ -5,6 +5,7 @@ from clipped.compact.pydantic import (
     Field,
     StrictStr,
     field_validator,
+    validation_after,
     validation_always,
     validation_before,
 )
@@ -20,6 +21,16 @@ class V1Environment(BaseSchemaModel):
 
     Based on this section you can define several information
     that will be injected into the pod running on Kubernetes, e.g. the node selector.
+
+    `kubernetes` and `environment` are two names for the same section, use one of them.
+    `kubernetes` is available in Polyaxon 2.23.0 and later.
+    In Python, `V1Kubernetes` and `V1Environment` are the same class.
+
+    ```yaml
+    >>> kubernetes:
+    >>>   nodeSelector:
+    >>>     node-pool: gpu
+    ```
 
     Args:
         labels: Dict, optional
@@ -44,7 +55,7 @@ class V1Environment(BaseSchemaModel):
     ## YAML usage
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   labels:
     >>>   annotations:
     >>>   nodeSelector:
@@ -68,7 +79,7 @@ class V1Environment(BaseSchemaModel):
     ## Python usage
 
     ```python
-    >>> from polyaxon.schemas import V1Environment
+    >>> from polyaxon.schemas import V1Environment  # or V1Kubernetes
     >>> from polyaxon import k8s
     >>> environment = V1Environment(
     >>>     labels={
@@ -114,7 +125,7 @@ class V1Environment(BaseSchemaModel):
     users can leverage those labels or extend them.
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   labels:
     >>>     key1: "label1"
     >>>     key2: "label2"
@@ -128,7 +139,7 @@ class V1Environment(BaseSchemaModel):
     > Clients such as tools and libraries can retrieve this metadata.
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   annotations:
     >>>     key1: "value1"
     >>>     key2: "value2"
@@ -145,7 +156,7 @@ class V1Environment(BaseSchemaModel):
     > The most common usage is one key-value pair.
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   nodeSelector:
     >>>     node_label: node_value
     ```
@@ -159,7 +170,7 @@ class V1Environment(BaseSchemaModel):
     The affinity to use for scheduling the job.
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   affinity:
     >>>     podAffinity:
     >>>       preferredDuringSchedulingIgnoredDuringExecution:
@@ -175,7 +186,7 @@ class V1Environment(BaseSchemaModel):
     > the pods to schedule onto nodes with matching taints.
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   tolerations:
     >>>     - key: "key"
     >>>       operator: "Exists"
@@ -193,7 +204,7 @@ class V1Environment(BaseSchemaModel):
     > it takes precedence over the above methods for node selection.
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   nodeName: kube-01
     ```
 
@@ -204,7 +215,7 @@ class V1Environment(BaseSchemaModel):
     > A service account provides an identity for processes that run in a Pod.
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   serviceAccountName: build-robot
     ```
 
@@ -233,7 +244,7 @@ class V1Environment(BaseSchemaModel):
     > users can add these custom entries with the HostAliases field in PodSpec.
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   hostAliases:
     >>>   - ip: "127.0.0.1"
     >>>     hostnames:
@@ -254,7 +265,7 @@ class V1Environment(BaseSchemaModel):
     go in the container's `securityContext`.
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   securityContext:
     >>>     runAsUser: 1000
     >>>     runAsGroup: 3000
@@ -272,7 +283,7 @@ class V1Environment(BaseSchemaModel):
     > but ImagePullSecrets are only accessed by the kubelet.
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   imagePullSecrets: ['secret1', 'secret2']
     ```
 
@@ -285,7 +296,7 @@ class V1Environment(BaseSchemaModel):
     > and could be used to snoop on network activity of other pods on the same node.
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   hostNetwork: false
     ```
 
@@ -298,7 +309,7 @@ class V1Environment(BaseSchemaModel):
     > of the container (ptrace is forbidden by default).
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   hostPID: false
     ```
 
@@ -314,7 +325,7 @@ class V1Environment(BaseSchemaModel):
     > explicitly to 'ClusterFirstWithHostNet'.
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   dnsPolicy: ClusterFirst
     ```
 
@@ -325,7 +336,7 @@ class V1Environment(BaseSchemaModel):
     > Pod’s DNS Config allows users more control on the DNS settings for a Pod.
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   dnsConfig:
     >>>     nameservers:
     >>>       - 1.2.3.4
@@ -347,7 +358,7 @@ class V1Environment(BaseSchemaModel):
     > If neither specified, the pod will be dispatched by default scheduler.
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   schedulerName: default-scheduler
     ```
 
@@ -361,7 +372,7 @@ class V1Environment(BaseSchemaModel):
     > lower priority Pods to make scheduling of the pending Pod possible.
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   priorityClassName: high
     ```
 
@@ -375,7 +386,7 @@ class V1Environment(BaseSchemaModel):
     > lower priority Pods to make scheduling of the pending Pod possible.
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   priority: 10
     ```
 
@@ -388,7 +399,7 @@ class V1Environment(BaseSchemaModel):
 
 
     ```yaml
-    >>> environment:
+    >>> environment:  # or kubernetes
     >>>   restartPolicy: Never
     ```
     """
@@ -468,3 +479,43 @@ class V1Environment(BaseSchemaModel):
         if not v:
             return v
         return k8s_validation.validate_k8s_pod_dns_config(v)
+
+
+# The newer name, like `kubernetes` for `environment`
+V1Kubernetes = V1Environment
+
+
+class KubernetesSectionMixin(BaseSchemaModel):
+    """`environment` is the older name of `kubernetes`. Files and compiled runs keep
+    the name they use, and `kubernetes` wins when layers use different names.
+    """
+
+    @field_validator(
+        "environment", "kubernetes", check_fields=False, **validation_after
+    )
+    @classmethod
+    def validate_one_section(cls, value, info):
+        other = "kubernetes" if info.field_name == "environment" else "environment"
+        if value is not None and info.data.get(other) is not None:
+            raise ValueError(
+                "`kubernetes` and `environment` are the same section, set only one."
+            )
+        return value
+
+    def get_kubernetes(self):
+        """The section, under either name."""
+        return self.kubernetes or self.environment
+
+    def _use_kubernetes(self):
+        section, self.environment = self.environment, None
+        self.model_fields_set.discard("environment")
+        self.kubernetes = section
+        return self
+
+    @classmethod
+    def patch_obj(cls, config, values, strategy=None, **kwargs):
+        if config.environment and getattr(values, "kubernetes", None):
+            config._use_kubernetes()
+        elif config.kubernetes and getattr(values, "environment", None):
+            values = values.model_copy()._use_kubernetes()
+        return super().patch_obj(config, values, strategy, **kwargs)

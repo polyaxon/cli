@@ -30,7 +30,7 @@ class PytorchJobConverter(PytorchJobMixin, BaseConverter):
                 return None
             return self.get_replica_resource(
                 plugins=plugins,
-                environment=replica.environment,
+                environment=replica.get_kubernetes(),
                 volumes=replica.volumes or [],
                 init=replica.init or [],
                 sidecars=replica.sidecars or [],

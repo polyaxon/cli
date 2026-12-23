@@ -16,7 +16,7 @@ from polyaxon import types
 from polyaxon._contexts import sections as ctx_sections
 import polyaxon._flow.dags as dags
 from polyaxon._flow.early_stopping import V1EarlyStopping
-from polyaxon._flow.environment import V1Environment
+from polyaxon._flow.environment import KubernetesSectionMixin, V1Environment
 from polyaxon._flow.io import V1IO
 from polyaxon._flow.params import ops_params
 from polyaxon._flow.run.base import BaseRun
@@ -42,7 +42,7 @@ def _read_polyaxonfiles(value):
     ]
 
 
-class V1Dag(BaseRun):
+class V1Dag(KubernetesSectionMixin, BaseRun):
     """Dag (Directed Acyclic Graphs) is
     a collection of all the operations you want to run,
     organized in a way that reflects their relationships and dependencies.
@@ -76,6 +76,7 @@ class V1Dag(BaseRun):
         operations: List[[V1Operation](/docs/references/polyaxonfile/specification/operation/)]
         components: List[[V1Component](/docs/references/polyaxonfile/specification/component/)], optional
         environment: [V1Environment](/docs/references/polyaxonfile/specification/environment/), optional
+        kubernetes: [V1Kubernetes](/docs/references/polyaxonfile/specification/environment/), optional
         connections: List[str], optional
         volumes: List[[Kubernetes Volume](https://kubernetes.io/docs/concepts/storage/volumes/)],
              optional
@@ -89,7 +90,7 @@ class V1Dag(BaseRun):
     >>>   kind: dag
     >>>   operations:
     >>>   components:
-    >>>   environment:
+    >>>   environment:  # or kubernetes
     >>>   connections:
     >>>   volumes:
     >>>   concurrency:
@@ -104,7 +105,7 @@ class V1Dag(BaseRun):
     >>> dag = V1Dag(
     >>>     operations=[V1Operation(...)],
     >>>     components=[V1Component(...), V1Component(...)],
-    >>>     environment=V1Environment(...),
+    >>>     environment=V1Environment(...),  # or kubernetes=V1Kubernetes(...)
     >>>     connections=["connection-name1"],
     >>>     volumes=[k8s.V1Volume(...)],
     >>> )
@@ -261,17 +262,20 @@ class V1Dag(BaseRun):
     >>>         args: ['gsutil cat $0 | tee $1', "{{ url }}", "{{ outputs_path }}/{{ result }}"]
     ```
 
-    ### environment
+    ### kubernetes / environment
 
     Optional [environment section](/docs/references/polyaxonfile/specification/environment/),
     it provides a way to inject pod related information.
+
+    `kubernetes` and `environment` are two names for the same section, use one of them.
+    `kubernetes` is available in Polyaxon 2.23.0 and later.
 
     The environment definition will be passed to all children operations.
 
     ```yaml
     >>> run:
     >>>   kind: dag
-    >>>   environment:
+    >>>   environment:  # or kubernetes
     >>>     labels:
     >>>       key1: "label1"
     >>>       key2: "label2"
@@ -366,7 +370,7 @@ class V1Dag(BaseRun):
 
     _IDENTIFIER = V1RunKind.DAG
     _SWAGGER_FIELDS = ["volumes"]
-    _CUSTOM_DUMP_FIELDS = {"operations", "components", "environment"}
+    _CUSTOM_DUMP_FIELDS = {"operations", "components", "environment", "kubernetes"}
     # Nodes are re-read later; explicit nulls are patch values.
     _KEEP_NONE = True
 
@@ -374,6 +378,7 @@ class V1Dag(BaseRun):
     operations: Optional[Union[List[V1Polyaxonfile], RefField]] = None
     components: Optional[Union[List[V1Polyaxonfile], RefField]] = None
     environment: Optional[Union[V1Environment, RefField]] = None
+    kubernetes: Optional[Union[V1Environment, RefField]] = None
     connections: Optional[Union[List[StrictStr], RefField]] = None
     volumes: Optional[Union[List[k8s_schemas.V1Volume], RefField]] = None
     concurrency: Optional[Union[PositiveInt, RefField]] = None

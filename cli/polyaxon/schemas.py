@@ -45,7 +45,7 @@ from polyaxon._flow.early_stopping.policies import (
     V1MetricEarlyStopping,
     V1TruncationStoppingPolicy,
 )
-from polyaxon._flow.environment import V1Environment
+from polyaxon._flow.environment import V1Environment, V1Kubernetes
 from polyaxon._flow.events import V1EventTrigger
 from polyaxon._flow.events.enums import V1EventKind
 from polyaxon._flow.hooks import V1Hook

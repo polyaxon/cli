@@ -32,6 +32,7 @@ class Sections:
     DAG = "dag"
     SERVICE = "service"
     ENVIRONMENT = "environment"
+    KUBERNETES = "kubernetes"
     INIT = "init"
     SIDECARS = "sidecars"
     VOLUMES = "volumes"
@@ -100,6 +101,7 @@ class Sections:
         DAG,
         SERVICE,
         ENVIRONMENT,
+        KUBERNETES,
         INIT,
         SIDECARS,
         VOLUMES,

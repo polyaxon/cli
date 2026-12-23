@@ -168,6 +168,7 @@ def compose_polyaxonfile(
         "dag",
         "service",
         "environment",
+        "kubernetes",
         "init",
         "connections",
         "sidecars",

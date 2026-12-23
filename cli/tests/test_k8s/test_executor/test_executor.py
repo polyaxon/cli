@@ -1,6 +1,7 @@
 import mock
 import pytest
 
+from clipped.utils.json import orjson_dumps
 from polyaxon import settings
 from polyaxon._auxiliaries.default_scheduling import V1DefaultScheduling
 from polyaxon._connections import V1ClaimConnection, V1Connection, V1ConnectionKind
@@ -84,6 +85,45 @@ class TestExecutor(BaseTestCase):
             "polyaxon clean-artifacts volume-claim "
             "--connection-name test-store -sp=/store/uuid1"
         ]
+
+    def test_kubernetes_makes_the_same_pods_as_environment(self):
+        settings.AGENT_CONFIG = AgentConfig(
+            namespace="polyaxon",
+            artifacts_store=V1Connection(
+                name="test-store",
+                kind=V1ConnectionKind.VOLUME_CLAIM,
+                schema_=V1ClaimConnection(volume_claim="claim", mount_path="/store"),
+            ),
+        )
+
+        def get_resources(section):
+            role = {
+                "container": {"image": "foo"},
+                section: {"nodeSelector": {"pool": "a"}, "serviceAccountName": "sa"},
+            }
+            for run in (
+                {"kind": "job", **role},
+                {"kind": "service", **role},
+                {"kind": "tfjob", "chief": role, "worker": role},
+                {"kind": "pytorchjob", "master": role, "worker": role},
+                {"kind": "mpijob", "launcher": role, "worker": role},
+                {"kind": "daskcluster", "scheduler": role, "worker": role},
+                {"kind": "raycluster", "head": role, "workers": {"small": role}},
+            ):
+                yield Executor.make_and_convert(
+                    owner_name="owner",
+                    project_name="project",
+                    run_uuid="a" * 32,
+                    run_name="run",
+                    content=orjson_dumps({"run": run}),
+                )
+
+        for resource, expected in zip(
+            get_resources("kubernetes"), get_resources("environment")
+        ):
+            with self.subTest(kind=resource["kind"]):
+                assert '"nodeSelector":{"pool":"a"}' in orjson_dumps(resource)
+                assert resource == expected
 
     def test_list_ops_uses_current_polyaxon_crds(self):
         k8s_manager = mock.MagicMock()

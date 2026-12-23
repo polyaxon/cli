@@ -27,7 +27,7 @@ class JobConverter(JobMixin, BaseConverter):
         kv_env_vars = compiled_operation.get_env_io()
         replica_spec = self.get_replica_resource(
             plugins=plugins,
-            environment=job.environment,
+            environment=job.get_kubernetes(),
             volumes=job.volumes,
             init=job.init,
             sidecars=job.sidecars,

@@ -35,6 +35,7 @@ def _prepare_child_source(
         "dag",
         "service",
         "environment",
+        "kubernetes",
         "init",
         "connections",
         "sidecars",

@@ -19,6 +19,7 @@ class V1Service(V1Job):
     Args:
         kind: str, should be equal `service`
         environment: [V1Environment](/docs/references/polyaxonfile/specification/environment/), optional
+        kubernetes: [V1Kubernetes](/docs/references/polyaxonfile/specification/environment/), optional
         connections: List[str], optional
         volumes: List[[Kubernetes Volume](https://kubernetes.io/docs/concepts/storage/volumes/)],
              optional
@@ -38,7 +39,7 @@ class V1Service(V1Job):
     ```yaml
     >>> run:
     >>>   kind: service
-    >>>   environment:
+    >>>   environment:  # or kubernetes
     >>>   connections:
     >>>   volumes:
     >>>   init:
@@ -59,7 +60,7 @@ class V1Service(V1Job):
     >>> from polyaxon.schemas import V1Environment, V1Init, V1Service
     >>> from polyaxon import k8s
     >>> service = V1Service(
-    >>>     environment=V1Environment(...),
+    >>>     environment=V1Environment(...),  # or kubernetes=V1Kubernetes(...)
     >>>     connections=["connection-name1"],
     >>>     volumes=[k8s.V1Volume(...)],
     >>>     init=[V1Init(...)],
@@ -84,15 +85,18 @@ class V1Service(V1Job):
     >>>   kind: service
     ```
 
-    ### environment
+    ### kubernetes / environment
 
     Optional [environment section](/docs/references/polyaxonfile/specification/environment/),
     it provides a way to inject pod related information.
 
+    `kubernetes` and `environment` are two names for the same section, use one of them.
+    `kubernetes` is available in Polyaxon 2.23.0 and later.
+
     ```yaml
     >>> run:
     >>>   kind: service
-    >>>   environment:
+    >>>   environment:  # or kubernetes
     >>>     labels:
     >>>        key1: "label1"
     >>>        key2: "label2"

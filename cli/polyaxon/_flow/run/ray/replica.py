@@ -30,6 +30,7 @@ class V1RayReplica(ContainerShortcutsMixin):
         max_replicas: str, int, optional
         ray_start_params: str, Dict[str, str], optional
         environment: [V1Environment](/docs/references/polyaxonfile/specification/environment/), optional
+        kubernetes: [V1Kubernetes](/docs/references/polyaxonfile/specification/environment/), optional
         connections: List[str], optional
         volumes: List[[Kubernetes Volume](https://kubernetes.io/docs/concepts/storage/volumes/)],
              optional
@@ -48,7 +49,7 @@ class V1RayReplica(ContainerShortcutsMixin):
     >>>   minReplicas:
     >>>   maxReplicas:
     >>>   rayStartParams:
-    >>>   environment:
+    >>>   environment:  # or kubernetes
     >>>   connections:
     >>>   volumes:
     >>>   init:
@@ -66,7 +67,7 @@ class V1RayReplica(ContainerShortcutsMixin):
     >>> from polyaxon import k8s
     >>> replica = V1RayReplica(
     >>>     replicas=2,
-    >>>     environment=V1Environment(...),
+    >>>     environment=V1Environment(...),  # or kubernetes=V1Kubernetes(...)
     >>>     init=[V1Init(...)],
     >>>     sidecars=[k8s.V1Container(...)],
     >>>     container=k8s.V1Container(...),
@@ -114,14 +115,17 @@ class V1RayReplica(ContainerShortcutsMixin):
     >>>     "num-cpus": "0"
     ```
 
-    ### environment
+    ### kubernetes / environment
 
     Optional [environment section](/docs/references/polyaxonfile/specification/environment/),
     it provides a way to inject pod related information into the replica (executor/driver).
 
+    `kubernetes` and `environment` are two names for the same section, use one of them.
+    `kubernetes` is available in Polyaxon 2.23.0 and later.
+
     ```yaml
     >>> worker:
-    >>>   environment:
+    >>>   environment:  # or kubernetes
     >>>     labels:
     >>>        key1: "label1"
     >>>        key2: "label2"
@@ -279,7 +283,7 @@ class V1RayReplica(ContainerShortcutsMixin):
 
     _IDENTIFIER = "replica"
     _SWAGGER_FIELDS = ["volumes", "sidecars", "container"]
-    _CUSTOM_DUMP_FIELDS = {"environment"}
+    _CUSTOM_DUMP_FIELDS = {"environment", "kubernetes"}
 
     replicas: Optional[IntOrRef] = None
     min_replicas: Optional[IntOrRef] = Field(alias="minReplicas", default=None)
@@ -288,6 +292,7 @@ class V1RayReplica(ContainerShortcutsMixin):
         alias="rayStartParams", default=None
     )
     environment: Optional[Union[V1Environment, RefField]] = None
+    kubernetes: Optional[Union[V1Environment, RefField]] = None
     connections: Optional[Union[List[StrictStr], RefField]] = None
     volumes: Optional[Union[List[k8s_schemas.V1Volume], RefField]] = None
     init: Optional[Union[List[V1Init], RefField]] = None
