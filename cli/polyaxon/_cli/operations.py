@@ -2156,6 +2156,7 @@ def upload(
         PolyaxonHTTPError,
         PolyaxonShouldExitError,
         PolyaxonClientException,
+        OSError,  # `requests` errors, e.g. the agent is down, and unreadable files
     ) as e:
         if sync_failure and client is not None:
             try:
