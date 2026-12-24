@@ -12,7 +12,7 @@ class V1Mount(BaseTypeConfig):
     Mounts are used by the CLI to upload local files or directories when
     submitting an operation. A mount can be declared as an object with `from`
     and `to` fields, or as a shorthand string in the form `from:to`. If `to`
-    is omitted, the source path is used as the destination.
+    is omitted, the upload goes to the run's artifacts root.
 
     Args:
         path_from: str, optional, source path on the local machine.

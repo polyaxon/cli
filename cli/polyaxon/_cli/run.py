@@ -381,7 +381,7 @@ def _run(
     multiple=True,
     type=str,
     help="Mount local paths to run artifacts. "
-    "Syntax: './src:dest' or './src' (defaults to 'uploads/' destination). "
+    "Syntax: './src:dest' or './src' (defaults to the run's artifacts root). "
     "Can be specified multiple times. "
     "Examples: -m ./code -m ./data:datasets -m ./models:models",
 )
