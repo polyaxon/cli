@@ -126,13 +126,13 @@ class V1TensorboardType(BaseTypeConfig):
 
     ```python
     >>> from polyaxon.schemas import V1Component, V1Init, V1Job
-    >>> from polyaxon.types import V1FileType
+    >>> from polyaxon.types import V1TensorboardType
     >>> from polyaxon import k8s
     >>> component = V1Component(
     >>>     run=V1Job(
     >>>        init=[
     >>>             V1Init(
-    >>>                 file=V1TensorboardType(
+    >>>                 tensorboard=V1TensorboardType(
     >>>                     uuids="{{uuids}}",
     >>>                     port="{{globals.ports[0]}}",
     >>>                     path_prefix="{{globals.base_url}}",

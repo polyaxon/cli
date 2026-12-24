@@ -733,7 +733,7 @@ class V1HpLogSpace(BaseHpParamConfig):
 
     ```python
     >>> from polyaxon.schemas import V1HpLogSpace
-    >>> param_test = V1HpLinSpace(value=[1, 10, 20])
+    >>> param_test = V1HpLogSpace(value=[1, 10, 20])
     ```
     """
 
@@ -1095,7 +1095,7 @@ class V1HpQNormal(BaseHpParamConfig):
 
     ```python
     >>> from polyaxon.schemas import V1HpQNormal
-    >>> param_test = V1HpNormal(value=[0, 1, 0.1])
+    >>> param_test = V1HpQNormal(value=[0, 1, 0.1])
     ```
     """
 
@@ -1197,7 +1197,7 @@ class V1HpQLogNormal(BaseHpParamConfig):
 
     ```python
     >>> from polyaxon.schemas import V1HpQLogNormal
-    >>> param_test = V1HpQLogNormal(value=[0, 1])
+    >>> param_test = V1HpQLogNormal(value=[0, 1, 0.1])
     ```
     """
 

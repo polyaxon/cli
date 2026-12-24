@@ -132,7 +132,7 @@ class V1FileType(BaseTypeConfig):
     >>>         value=types.V1FileType(
     >>>             filename="script.sh",
     >>>             chmod="+x",
-    >>>             content="#!/usr/bin/env bash\necho 'This is a test.' | wc -w",
+    >>>             content="#!/usr/bin/env bash\\necho 'This is a test.' | wc -w",
     >>>         )
     >>>     ),
     >>> }
@@ -151,7 +151,7 @@ class V1FileType(BaseTypeConfig):
     >>>                 file=V1FileType(
     >>>                     filename="script.sh",
     >>>                     chmod="+x",
-    >>>                     content="#!/usr/bin/env bash\necho 'This is a test.' | wc -w",
+    >>>                     content="#!/usr/bin/env bash\\necho 'This is a test.' | wc -w",
     >>>                 )
     >>>             ),
     >>>        ],

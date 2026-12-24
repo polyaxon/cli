@@ -257,7 +257,7 @@ def get(ctx, project, version):
     Examples:
 
     \b
-    $ polyaxon models get  // returns `latest` in current project
+    $ polyaxon models get  # returns `latest` in current project
 
     \b
     $ polyaxon models get --project=my-project --version=test-version
@@ -295,7 +295,7 @@ def stages(ctx, project, version):
     Examples:
 
     \b
-    $ polyaxon models stages // returns `latest` in current project
+    $ polyaxon models stages # returns `latest` in current project
 
     \b
     $ polyaxon models stages --project=my-project --version=test-version
@@ -340,7 +340,7 @@ def delete(ctx, project, version, yes):
     Examples:
 
     \b
-    $ polyaxon models delete  // delete `latest` in current project
+    $ polyaxon models delete  # delete `latest` in current project
 
     \b
     $ polyaxon models delete --project=my-project --version=test-version

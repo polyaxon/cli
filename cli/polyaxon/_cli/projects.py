@@ -331,13 +331,13 @@ def update(ctx, _project, name, description, tags, private):
     Examples:
 
     \b
-    $ polyaxon project update foobar --description="Image Classification with DL using TensorFlow"
+    $ polyaxon project update -p foobar --description="Image Classification with DL using TensorFlow"
 
     \b
-    $ polyaxon project update mike1/foobar --description="Image Classification with DL using TensorFlow"
+    $ polyaxon project update -p mike1/foobar --description="Image Classification with DL using TensorFlow"
 
     \b
-    $ polyaxon update --tags="foo, bar"
+    $ polyaxon project update --tags="foo, bar"
     """
     from clipped.utils.validation import validate_tags
     from polyaxon._cli.context import resolve_project

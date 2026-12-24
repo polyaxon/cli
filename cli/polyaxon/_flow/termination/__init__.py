@@ -19,8 +19,8 @@ class V1ActivityProbe(BaseSchemaModel):
     or an exec command probe. Only one probe type should be specified.
 
     Args:
-        exec: V1ActivityProbeExec, optional - Command-based activity probe
-        http: V1ActivityProbeHttp, optional - HTTP-based activity probe
+        exec: V1ExecAction, optional - Command-based activity probe
+        http: V1HTTPGetAction, optional - HTTP-based activity probe
 
     ## YAML usage
 
@@ -42,12 +42,9 @@ class V1ActivityProbe(BaseSchemaModel):
     ## Python usage
 
     ```python
-    >>> from polyaxon.schemas import V1ActivityProbe, V1ActivityProbeHttp
-    >>> probe = V1ActivityProbe(
-    >>>     http=V1ActivityProbeHttp(
-    >>>         path="/api/status",
-    >>>         port=8888
-    >>>     )
+    >>> from polyaxon.schemas import V1Termination
+    >>> termination = V1Termination(
+    >>>     probe={"http": {"path": "/api/status", "port": 8888}},
     >>> )
     ```
 
@@ -115,8 +112,8 @@ class V1Culling(BaseSchemaModel):
     ## Python usage
 
     ```python
-    >>> from polyaxon.schemas import V1Culling
-    >>> culling = V1Culling(timeout=3600)
+    >>> from polyaxon.schemas import V1Termination
+    >>> termination = V1Termination(culling={"timeout": 3600})
     ```
 
     ## Fields
@@ -182,15 +179,13 @@ class V1Termination(BaseSchemaModel):
     ## Python usage
 
     ```python
-    >>> from polyaxon.schemas import V1Termination, V1Culling, V1ActivityProbe, V1ActivityProbeHttp
+    >>> from polyaxon.schemas import V1Termination
     >>> termination = V1Termination(
     >>>     max_retries=1,
     >>>     ttl=1000,
     >>>     timeout=50,
-    >>>     culling=V1Culling(timeout=3600),
-    >>>     probe=V1ActivityProbe(
-    >>>         http=V1ActivityProbeHttp(path="/api/status", port=8888)
-    >>>     )
+    >>>     culling={"timeout": 3600},
+    >>>     probe={"http": {"path": "/api/status", "port": 8888}},
     >>> )
     ```
 

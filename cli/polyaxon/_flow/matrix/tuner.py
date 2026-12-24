@@ -35,11 +35,11 @@ class V1Tuner(BaseSchemaModel):
     ## Python usage
 
     ```python
-    >>> from polyaxon.schemas import V1Statuses, V1Tuner
+    >>> from polyaxon.schemas import V1Tuner
     >>> tuner = V1Tuner(
     >>>     hub_ref="acme/custom-tuner",
     >>>     queue="agent-name/queue-name",
-    >>>     persets=["preset1", "preset2"],
+    >>>     presets=["preset1", "preset2"],
     >>> )
     ```
 

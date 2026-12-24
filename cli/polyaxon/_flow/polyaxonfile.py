@@ -1432,7 +1432,7 @@ class V1Operation(V1Polyaxonfile):
     After resolution and compilation, Polyaxon will prepare an executable
     that will be scheduled on Kubernetes:
 
-    ![polyaxonfile operation](/images/references/specification/operation.png)
+    ![polyaxonfile operation](/images/references/specification/operation.webp)
 
     Since Polyaxon 2.18.0, operations, components, and files without `kind` accept
     the same fields. This page covers the fields an operation usually sets; the
@@ -1744,7 +1744,7 @@ class V1Operation(V1Polyaxonfile):
 
     The namespace to use for this operation run,
     if provided, it will override the component's namespace otherwise
-    the namesace of the component will be used if it exists or
+    the namespace of the component will be used if it exists or
     it will default to the agent's namespace.
 
     ```yaml

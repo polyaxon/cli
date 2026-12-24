@@ -1561,7 +1561,7 @@ def logs(
     Examples for getting run logs:
 
     \b
-    $ polyaxon run logs
+    $ polyaxon ops logs
 
     \b
     $ polyaxon ops logs -uid 8aac02e3a62a4f0aaa257c59da5eab80 -p mnist
@@ -2484,7 +2484,7 @@ def pull(
     $ polyaxon ops pull -uid 8aac02e3a62a4f0aaa257c59da5eab80 --path /tmp/base
 
     \b
-    $ polyaxon ops pull -q "status: succeeded, kind: job, metrics.loss: <0.2" --l 10 --path /tmp/base
+    $ polyaxon ops pull -q "status: succeeded, kind: job, metrics.loss: <0.2" -l 10 --path /tmp/base
 
     \b
     $ polyaxon ops pull -a

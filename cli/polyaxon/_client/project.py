@@ -479,7 +479,8 @@ class ProjectClient(ClientMixin):
         [Run API](/docs/references/api/#operation/TagRuns)
 
         Args:
-            data: Dict, required, must include 'uuids' and 'tags' fields.
+            uuids: List[str] or V1Uuids, required, the runs to tag.
+            tags: List[str], required, the tags to add.
         """
         if isinstance(uuids, list):
             uuids = V1Uuids(uuids=uuids)

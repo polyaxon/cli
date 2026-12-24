@@ -220,10 +220,10 @@ class V1Dag(KubernetesSectionMixin, BaseRun):
     >>>   kind: dag
     >>>   operations:
     >>>     - name: download1
-    >>>     dagRef: download
-    >>>     params:
-    >>>       url: {value: 'gs://ml-pipeline-playground/shakespeare1.txt'}
-    >>>       result: {value: 'result.txt'}
+    >>>       dagRef: download
+    >>>       params:
+    >>>         url: {value: 'gs://ml-pipeline-playground/shakespeare1.txt'}
+    >>>         result: {value: 'result.txt'}
     >>>     - name: download2
     >>>       dagRef: download
     >>>       params:

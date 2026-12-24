@@ -87,7 +87,7 @@ def ls(ctx, project, query, sort, limit, offset):
     type=str,
     help="Additional content/metadata (Json object) to save with the artifact version.",
 )
-@click.option("--run-uid", type=str, help="The run to promote as a artifact version.")
+@click.option("--run-uid", type=str, help="The run to promote as an artifact version.")
 @click.option(
     "--artifacts",
     "artifacts_",
@@ -299,7 +299,7 @@ def stages(ctx, project, version):
     Examples:
 
     \b
-    $ polyaxon artifacts stages // returns `latest` in current project
+    $ polyaxon artifacts stages # returns `latest` in current project
 
     \b
     $ polyaxon artifacts stages --project=my-project --version=test-version
@@ -339,9 +339,12 @@ def stages(ctx, project, version):
 @click.pass_context
 @clean_outputs
 def delete(ctx, project, version, yes):
-    """Delete a artifact version.
+    """Delete an artifact version.
+
+    Examples:
+
     \b
-    $ polyaxon artifacts delete  // delete `latest` in current project
+    $ polyaxon artifacts delete  # delete `latest` in current project
 
     \b
     $ polyaxon artifacts delete --project=my-project --version=test-version
@@ -440,7 +443,7 @@ def update(ctx, project, version, name, description, tags):
 @click.pass_context
 @clean_outputs
 def stage(ctx, project, version, to, reason, message):
-    """Update stage for a artifact version.
+    """Update stage for an artifact version.
 
     Uses /docs/references/cli/cache/#caching
 

@@ -41,7 +41,7 @@ class V1Cache(BaseSchemaModel):
     >>> cache = V1Cache(
     >>>   enable=True,
     >>>   ttl=3600,
-    >>>   io=['param1', 'param4']
+    >>>   io=['param1', 'param4'],
     >>>   sections=['init']
     >>> )
     ```

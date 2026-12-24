@@ -72,13 +72,13 @@ class V1EventTrigger(BaseSchemaModel, ctx_refs.RefMixin):
 
     ```yaml
     >>> event:
-    >>>   ref: {{ ops.upstream-operation }}
+    >>>   ref: "{{ ops.upstream-operation }}"
     >>>   kinds: [run_status_running]
     ```
 
     ```yaml
     >>> event:
-    >>>   ref: {{ connections.git-repo-connection-name }}
+    >>>   ref: "{{ connections.git-repo-connection-name }}"
     >>>   kinds: [connection_git_commit]
     ```
 
@@ -88,11 +88,11 @@ class V1EventTrigger(BaseSchemaModel, ctx_refs.RefMixin):
     >>> from polyaxon.schemas import V1EventKind, V1EventTrigger
     >>> event1 = V1EventTrigger(
     >>>     ref="{{ ops.upstream-operation }}",
-    >>>     kinds=[V1EventTrigger.RUN_STATUS_RUNNING],
+    >>>     kinds=[V1EventKind.RUN_STATUS_RUNNING],
     >>> )
     >>> event2 = V1EventTrigger(
     >>>     ref="{{ connections.git-repo-connection-name }}",
-    >>>     kinds=[V1EventTrigger.CONNECTION_GIT_COMMIT],
+    >>>     kinds=[V1EventKind.CONNECTION_GIT_COMMIT],
     >>> )
     ```
 
