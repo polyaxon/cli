@@ -14,7 +14,7 @@ from polyaxon._flow.component.component import V1Component
 from polyaxon._flow.operations.operation import V1Operation
 from polyaxon._flow.run.enums import V1PipelineKind, V1RunKind
 from polyaxon._functions.exceptions import PipelineError, SourceError
-from polyaxon._functions.runs import get_client, set_status, upload_mounts
+from polyaxon._functions.runs import get_client, upload_mounts
 from polyaxon._schemas.lifecycle import V1Statuses
 from polyaxon.logger import logger
 from traceml import tracking
@@ -159,7 +159,7 @@ class LocalPipeline(Pipeline):
         # Kept even if it doesn't start, so that `end` ends it
         self._anchor = anchor
         try:
-            set_status(anchor, V1Statuses.RUNNING)
+            anchor.log_status(V1Statuses.RUNNING, async_req=False)
         except Exception as e:
             self._anchor_error = PipelineError(
                 "Run `{}` of `{}` didn't start: {}.".format(
@@ -215,7 +215,7 @@ class LocalPipeline(Pipeline):
                         type(e).__name__,
                     )
             try:
-                set_status(anchor, status)
+                anchor.log_status(status, async_req=False)
             except Exception as e:
                 if strict:
                     raise PipelineError(

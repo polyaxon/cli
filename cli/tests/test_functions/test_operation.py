@@ -463,17 +463,18 @@ class TestRemote(BaseTestCase):
             assert e.value.status == status
             assert e.value.run_uuid == "uuid1"
 
-    def test_retries_wrapped_5xx_only(self):
-        self.client.get_statuses.side_effect = [
-            _client_error(502),
-            (V1Statuses.SUCCEEDED, []),
-        ]
-        self.client.run_data = SimpleNamespace(outputs={"result": 2})
-        assert add.remote(1) == 2
-
-        self.client.get_statuses.side_effect = [_client_error(404)]
-        with pytest.raises(PolyaxonClientException):
-            add.remote(1)
+    def test_wait_raises_api_errors(self):
+        # The client already retried what it can
+        for status in (404, 429, 503):
+            self.client.get_statuses.reset_mock()
+            self.client.get_statuses.side_effect = [
+                (V1Statuses.RUNNING, []),
+                _client_error(status),
+            ]
+            with pytest.raises(PolyaxonClientException):
+                add.attach("uuid1").wait()
+            assert self.client.get_statuses.call_count == 2
+        self.client.create.assert_not_called()
 
     def test_wait_timeout_never_sleeps_past_the_deadline(self):
         clock = [0.0]
@@ -498,6 +499,17 @@ class TestRemote(BaseTestCase):
             add.bind(1).remote(wait_timeout=0)
         assert self.client.get_statuses.call_count == 1
         self.sleep.assert_not_called()
+
+    def test_wait_timeout_limits_the_client_retries(self):
+        self.client.get_statuses.return_value = (V1Statuses.SUCCEEDED, [])
+        invocation = add.attach("uuid1")
+        with (
+            mock.patch("polyaxon._functions.runs.time.monotonic", return_value=100),
+            mock.patch("polyaxon._functions.runs.retry_deadline") as deadline,
+        ):
+            invocation.wait(timeout=10)
+            invocation.wait()
+        assert deadline.call_args_list == [mock.call(110), mock.call(None)]
 
     def test_offline_and_no_op(self):
         for key in ("is_offline", "no_op"):
@@ -843,10 +855,7 @@ class TestRemote(BaseTestCase):
 
     @staticmethod
     def _statuses(client):
-        create_status = client.client.runs_v1.create_run_status
-        return [
-            c.kwargs["body"]["condition"].type for c in create_status.call_args_list
-        ]
+        return [c.args[0] for c in client.log_status.call_args_list]
 
     def test_a_local_call_without_remote_calls_is_a_run(self):
         anchor = self._on_laptop()
@@ -1000,7 +1009,7 @@ class TestRemote(BaseTestCase):
         anchor = self._on_laptop()
         threads = self._record_threads(
             create=(anchor.create, None),
-            status=(anchor.client.runs_v1.create_run_status, None),
+            status=(anchor.log_status, None),
             init=(self.init, self.run),
             inputs=(self.run.log_inputs, None),
             outputs=(self.run.log_outputs, None),
@@ -1045,9 +1054,7 @@ class TestRemote(BaseTestCase):
         tracking.TRACKING_RUN = previous
         calls = []
         self.run._wait.side_effect = lambda **kwargs: calls.append("flush")
-        anchor.client.runs_v1.create_run_status.side_effect = lambda *args, **kwargs: (
-            calls.append(kwargs["body"]["condition"].type)
-        )
+        anchor.log_status.side_effect = lambda status, **kwargs: calls.append(status)
         with local_call(driver.component):
             assert tracking.TRACKING_RUN is self.run
         self.init.assert_called_once_with(
@@ -1079,8 +1086,7 @@ class TestRemote(BaseTestCase):
         }
         # Synchronously: the process may exit right after the call
         assert self._statuses(anchor) == [V1Statuses.RUNNING, V1Statuses.SUCCEEDED]
-        create_status = anchor.client.runs_v1.create_run_status
-        assert "async_req" not in create_status.call_args.kwargs
+        assert anchor.log_status.call_args.kwargs["async_req"] is False
         # Only the outermost call logs: not its nested `driver(1)`
         self.run.log_inputs.assert_called_once_with(async_req=False, n=4)
         self.run.log_outputs.assert_called_once_with(async_req=False, result=5)
@@ -1156,8 +1162,7 @@ class TestRemote(BaseTestCase):
 
     def test_an_anchor_that_didnt_start_fails_the_call(self):
         anchor = self._on_laptop()
-        create_status = anchor.client.runs_v1.create_run_status
-        create_status.side_effect = [ApiException(status=400), None]
+        anchor.log_status.side_effect = [ApiException(status=400), None]
         ran = []
         with pytest.raises(PipelineError) as e:
             with local_call(driver.component):
@@ -1178,8 +1183,7 @@ class TestRemote(BaseTestCase):
             if failing == "create":
                 anchor.create.side_effect = ApiException(status=500)
             else:
-                create_status = anchor.client.runs_v1.create_run_status
-                create_status.side_effect = ApiException(status=400)
+                anchor.log_status.side_effect = ApiException(status=400)
             pipeline = LocalPipeline(driver.component)
             errors = []
             for start in (pipeline.start, pipeline.start, pipeline.join):
@@ -1307,42 +1311,18 @@ class TestRemote(BaseTestCase):
         assert str(e.value) == "`add` stopped: its pipeline ended."
         finish_other()
 
-    def test_status_writes_retry_server_errors(self):
-        anchor = self._on_laptop()
-        create_status = anchor.client.runs_v1.create_run_status
-        create_status.side_effect = [
-            None,
-            ApiException(status=503),
-            ApiException(status=502),
-            None,
-        ]
-        assert driver(1) == 1
-        assert (
-            self._statuses(anchor) == [V1Statuses.RUNNING] + [V1Statuses.SUCCEEDED] * 3
-        )
-        # Each retry sends the same condition, its time included
-        first, *others = [
-            c.kwargs["body"]["condition"] for c in create_status.call_args_list[1:]
-        ]
-        assert all(c is first for c in others)
-        interval = settings.CLIENT_CONFIG.watch_interval
-        assert self.sleep.call_args_list == [mock.call(interval)] * 2
-
     def test_an_end_that_cant_be_recorded(self):
-        # After its retries
-        failures = [None] + [ApiException(status=503)] * 3
+        failures = [None, ApiException(status=503)]
         anchor = self._on_laptop()
-        create_status = anchor.client.runs_v1.create_run_status
-        create_status.side_effect = failures
+        anchor.log_status.side_effect = failures
         with pytest.raises(PipelineError, match="Stop the run") as e:
             driver(1)
         assert e.value.run_uuid == "anchor1"
         assert isinstance(e.value.__cause__, ApiException)
-        assert create_status.call_count == 4
+        assert anchor.log_status.call_count == 2
         # While another error is on its way, that error stays
         anchor = self._on_laptop()
-        create_status = anchor.client.runs_v1.create_run_status
-        create_status.side_effect = failures
+        anchor.log_status.side_effect = failures
         with pytest.raises(ValueError):
             with local_call(driver.component):
                 add.submit(1)
@@ -1456,14 +1436,9 @@ class TestRemote(BaseTestCase):
         # Marked failed on the platform client, never on the uploader; not approved.
         self.client.approve.assert_not_called()
         self.client.get_statuses.assert_not_called()
-        self.uploader.client.runs_v1.create_run_status.assert_not_called()
-        create_status = self.client.client.runs_v1.create_run_status
-        create_status.assert_called_once()
-        assert create_status.call_args.args == ("acme", "test", "uuid1")
-        assert "async_req" not in create_status.call_args.kwargs
-        condition = create_status.call_args.kwargs["body"]["condition"]
-        assert condition.type == V1Statuses.FAILED
-        return e.value, condition
+        self.uploader.log_failed.assert_not_called()
+        self.client.log_failed.assert_called_once()
+        return e.value, SimpleNamespace(**self.client.log_failed.call_args.kwargs)
 
     def test_empty_upload(self):
         error, condition = self._upload_fails(
@@ -1491,20 +1466,13 @@ class TestRemote(BaseTestCase):
         )
         assert condition.message == UPLOAD_FAILED_MESSAGE
 
-    def test_failed_status_write_still_raises(self):
-        self.client.client.runs_v1.create_run_status.side_effect = ApiException(
-            status=403
-        )
-        error, _ = self._upload_fails(return_value=("UploadEmpty", "Upload is empty"))
-        assert str(error) == "Upload is empty"
-
     def test_approve_error_is_not_a_source_error(self):
         mounted = self._mount()
         self.client.approve.side_effect = ApiException(status=403)
         with mock.patch("polyaxon._functions.runs.upload_path", return_value=None):
             with pytest.raises(ApiException):
                 mounted.remote(1)
-        self.client.client.runs_v1.create_run_status.assert_not_called()
+        self.client.log_failed.assert_not_called()
 
     def _run_aio(self, call):
         # No wait between two polls

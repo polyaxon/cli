@@ -1,3 +1,4 @@
+import asyncio
 import io
 import logging
 import re
@@ -5,8 +6,11 @@ import ssl
 from urllib.parse import urlencode
 
 import aiohttp
+from urllib3 import HTTPResponse
+from urllib3.exceptions import MaxRetryError
 
 from clipped.utils.json import orjson_dumps
+from polyaxon._sdk.retry import RequestRetry
 from polyaxon.exceptions import ApiException, ApiValueError
 
 
@@ -166,7 +170,21 @@ class RESTClientObject(object):
                          declared content type."""
                 raise ApiException(status=0, reason=msg)
 
+        retry = RequestRetry.create(self.configuration.retries)
+        # Sending a form consumes it
+        can_resend = not isinstance(args.get("data"), aiohttp.FormData)
         r = await self._get_pool_manager().request(**args)
+        while can_resend and retry.is_retry(method, r.status):
+            try:
+                retry = retry.increment(
+                    method, url, HTTPResponse(headers=r.headers, status=r.status)
+                )
+            except MaxRetryError:
+                break
+            r.release()
+            await asyncio.sleep(retry.delay)
+            r = await self._get_pool_manager().request(**args)
+
         if _preload_content:
             data = await r.read()
             r = RESTResponse(r, data)

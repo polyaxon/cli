@@ -1167,6 +1167,7 @@ class RunClient(ClientMixin):
         message: Optional[str] = None,
         last_transition_time: Optional[datetime] = None,
         last_update_time: Optional[datetime] = None,
+        async_req: bool = True,
     ):
         """Logs a new run status.
 
@@ -1190,6 +1191,7 @@ class RunClient(ClientMixin):
             message: str, optional, message to log with this status.
             last_transition_time: datetime, default `now`.
             last_update_time: datetime, default `now`.
+            async_req: bool, optional, default: True, execute request asynchronously.
         """
         current_date, status_condition = self._build_status_condition(
             status=status,
@@ -1210,7 +1212,7 @@ class RunClient(ClientMixin):
             project=self.project,
             uuid=self.run_uuid,
             body={"condition": status_condition},
-            async_req=True,
+            async_req=async_req,
         )
 
     @client_handler(check_no_op=True, check_offline=True)
@@ -1252,26 +1254,14 @@ class RunClient(ClientMixin):
             return last_status in statuses
         return LifeCycle.is_done(last_status)
 
-    def _is_retryable_status_error(self, error: PolyaxonClientException) -> bool:
-        # `get_statuses` wraps the API error.
-        cause = error.__cause__
-        return isinstance(cause, ApiException) and cause.status in {500, 502, 503, 504}
-
     def _wait_for_condition(self, statuses: Optional[List[str]] = None):
         statuses = to_list(statuses, check_none=True)
         last_status = None
         while not self._should_stop_waiting(last_status, statuses):
             if last_status:
                 time.sleep(settings.CLIENT_CONFIG.watch_interval)
-            try:
-                last_status, _conditions = self.get_statuses(last_status)
-                yield last_status, _conditions
-            except PolyaxonClientException as e:
-                if self._is_retryable_status_error(e):
-                    # Before the first status there's none to yield; wait, then retry.
-                    time.sleep(settings.CLIENT_CONFIG.watch_interval)
-                else:
-                    raise e
+            last_status, _conditions = self.get_statuses(last_status)
+            yield last_status, _conditions
 
     @client_handler(check_no_op=True, check_offline=True)
     def wait_for_condition(
@@ -3762,14 +3752,8 @@ class AsyncRunClient(RunClient):
         while not self._should_stop_waiting(last_status, statuses):
             if last_status:
                 await asyncio.sleep(settings.CLIENT_CONFIG.watch_interval)
-            try:
-                last_status, conditions = await self.get_statuses(last_status)
-                yield last_status, conditions
-            except PolyaxonClientException as e:
-                if self._is_retryable_status_error(e):
-                    await asyncio.sleep(settings.CLIENT_CONFIG.watch_interval)
-                else:
-                    raise e
+            last_status, conditions = await self.get_statuses(last_status)
+            yield last_status, conditions
 
     @async_client_handler(check_no_op=True, check_offline=True)
     async def wait_for_condition(

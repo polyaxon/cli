@@ -117,7 +117,10 @@ class ClientConfig(BaseSchemaModel):
             clean_host(host or LOCALHOST) if not use_cloud_host else POLYAXON_CLOUD_HOST
         )
         super().__init__(host=host, **data)
-        self.retries = retries if not use_cloud_host else 0
+        if use_cloud_host:
+            self.retries = 0
+        elif retries is not None:
+            self.retries = retries
         self.token = token
         self.client_header = {}
         if all([self.header, self.header_service]):

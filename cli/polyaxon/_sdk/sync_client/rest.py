@@ -6,6 +6,7 @@ import ssl
 import urllib3
 
 from clipped.utils.json import orjson_dumps
+from polyaxon._sdk.retry import RequestRetry
 from polyaxon.exceptions import (
     ApiException,
     ApiValueError,
@@ -54,9 +55,6 @@ class RESTClientObject(object):
         addition_pool_args = {}
         if configuration.assert_hostname is not None:
             addition_pool_args["assert_hostname"] = configuration.assert_hostname  # noqa: E501
-
-        if configuration.retries is not None:
-            addition_pool_args["retries"] = configuration.retries
 
         if configuration.socket_options is not None:
             addition_pool_args["socket_options"] = configuration.socket_options
@@ -154,6 +152,7 @@ class RESTClientObject(object):
                 timeout = urllib3.Timeout(
                     connect=request_timeout[0], read=request_timeout[1]
                 )
+        retries = RequestRetry.create(self.configuration.retries)
 
         try:
             # For `POST`, `PUT`, `PATCH`, `OPTIONS`, `DELETE`
@@ -171,6 +170,7 @@ class RESTClientObject(object):
                         body=request_body,
                         preload_content=_preload_content,
                         timeout=timeout,
+                        retries=retries,
                         headers=headers,
                     )
                 elif headers["Content-Type"] == "application/x-www-form-urlencoded":  # noqa: E501
@@ -181,6 +181,7 @@ class RESTClientObject(object):
                         encode_multipart=False,
                         preload_content=_preload_content,
                         timeout=timeout,
+                        retries=retries,
                         headers=headers,
                     )
                 elif headers["Content-Type"] == "multipart/form-data":
@@ -195,6 +196,7 @@ class RESTClientObject(object):
                         encode_multipart=True,
                         preload_content=_preload_content,
                         timeout=timeout,
+                        retries=retries,
                         headers=headers,
                     )
                 # Pass a `string` parameter directly in the body to support
@@ -208,6 +210,7 @@ class RESTClientObject(object):
                         body=request_body,
                         preload_content=_preload_content,
                         timeout=timeout,
+                        retries=retries,
                         headers=headers,
                     )
                 else:
@@ -224,6 +227,7 @@ class RESTClientObject(object):
                     fields={},
                     preload_content=_preload_content,
                     timeout=timeout,
+                    retries=retries,
                     headers=headers,
                 )
         except urllib3.exceptions.SSLError as e:

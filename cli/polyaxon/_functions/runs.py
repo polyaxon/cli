@@ -9,20 +9,11 @@ from polyaxon._client.uploads import UPLOAD_FAILED_MESSAGE, upload_path
 from polyaxon._constants.globals import LOCAL_UPLOAD_ROOT
 from polyaxon._env_vars.getters.run import get_run_info
 from polyaxon._functions.exceptions import SourceError, WaitTimeout
-from polyaxon._schemas.lifecycle import LifeCycle, V1StatusCondition, V1Statuses
+from polyaxon._schemas.lifecycle import LifeCycle, V1StatusCondition
 from polyaxon._schemas.types.mounts import V1Mount
+from polyaxon._sdk.retry import retry_deadline
 from polyaxon._utils.cli_constants import DEFAULT_SYMLINK_MODE
-from polyaxon.exceptions import ApiException, PolyaxonClientException
-from polyaxon.logger import logger
-
-
-RETRYABLE_STATUSES = {500, 502, 503, 504}
-STATUS_WRITE_RETRIES = 2
-
-
-def _is_retryable(error: PolyaxonClientException) -> bool:
-    cause = error.__cause__
-    return isinstance(cause, ApiException) and cause.status in RETRYABLE_STATUSES
+from polyaxon.exceptions import PolyaxonClientException
 
 
 class Wait:
@@ -37,12 +28,9 @@ class Wait:
     def poll(self) -> Optional[float]:
         """Returns how long to sleep before the next poll, never past the deadline,
         or `None` once the run is done."""
-        try:
+        with retry_deadline(self._deadline):
             status, conditions = self._client.get_statuses()
-            self.status, self.conditions = status, list(conditions or [])
-        except PolyaxonClientException as e:
-            if not _is_retryable(e):
-                raise
+        self.status, self.conditions = status, list(conditions or [])
         if self.status and LifeCycle.is_done(self.status):
             return None
         interval = settings.CLIENT_CONFIG.watch_interval
@@ -88,41 +76,6 @@ def get_client(run_uuid: Optional[str] = None) -> RunClient:
     return RunClient(run_uuid=run_uuid)
 
 
-def set_status(
-    client: RunClient,
-    status: str,
-    reason: str = "PolyaxonClient",
-    message: Optional[str] = None,
-):
-    """Synchronously, on the platform client: the process may exit right after.
-    A server error is retried, with the same condition."""
-    condition = V1StatusCondition.get_condition(
-        type=status, status="True", reason=reason, message=message
-    )
-    for retries_left in reversed(range(STATUS_WRITE_RETRIES + 1)):
-        try:
-            client.client.runs_v1.create_run_status(
-                client.owner,
-                client.project,
-                client.run_uuid,
-                body={"condition": condition},
-            )
-            return
-        except ApiException as e:
-            if not retries_left or e.status not in RETRYABLE_STATUSES:
-                raise
-        time.sleep(settings.CLIENT_CONFIG.watch_interval)
-
-
-def _mark_failed(client: RunClient, reason: str, message: str):
-    # Best effort, on the platform client: `SourceError` tells the caller the run
-    # failed, and the uploader may point at an agent that's down.
-    try:
-        set_status(client, V1Statuses.FAILED, reason, message)
-    except Exception as e:
-        logger.warning("Could not mark the run failed: %s", type(e).__name__)
-
-
 def upload_mounts(
     client: RunClient,
     mounts: List[V1Mount],
@@ -162,7 +115,7 @@ def upload_mounts(
             # a client error's message, such as the links the walk rejected, and
             # names other types only, because request errors carry the headers.
             if not local:
-                _mark_failed(client, "OperationCli", UPLOAD_FAILED_MESSAGE)
+                client.log_failed(reason="OperationCli", message=UPLOAD_FAILED_MESSAGE)
             detail = (
                 str(e).rstrip(".")
                 if isinstance(e, PolyaxonClientException)
@@ -173,6 +126,7 @@ def upload_mounts(
                 run_uuid=client.run_uuid,
             ) from None
         if failure:
+            reason, message = failure
             if not local:
-                _mark_failed(client, *failure)
-            raise SourceError(failure[1], run_uuid=client.run_uuid)
+                client.log_failed(reason=reason, message=message)
+            raise SourceError(message, run_uuid=client.run_uuid)

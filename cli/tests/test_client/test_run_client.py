@@ -1079,6 +1079,10 @@ class TestRunClient(BaseTestCase):
         call_args = mock_create_status.call_args
         # Access condition as an object attribute, not a dict
         assert call_args[1]["body"]["condition"].type == V1Statuses.RUNNING
+        assert call_args[1]["async_req"] is True
+
+        client.log_status(status=V1Statuses.SUCCEEDED, async_req=False)
+        assert mock_create_status.call_args[1]["async_req"] is False
 
     @mock.patch("polyaxon._sdk.api.runs_v1_api.RunsV1Api.get_run_statuses")
     def test_get_statuses(self, mock_get_statuses):

@@ -5,6 +5,7 @@ import pytest
 from polyaxon._env_vars.keys import (
     ENV_KEYS_DEBUG,
     ENV_KEYS_HOST,
+    ENV_KEYS_RETRIES,
     ENV_KEYS_TRACKING_FLUSH_DELAY,
     ENV_KEYS_VERIFY_SSL,
 )
@@ -44,6 +45,18 @@ class TestClientConfig(BaseTestCase):
 
         config = ClientConfig.from_dict({ENV_KEYS_TRACKING_FLUSH_DELAY: 0})
         assert config.tracking_flush_delay == 0
+
+    def test_retries(self):
+        assert self.config.retries is None
+
+        config = ClientConfig.from_dict({ENV_KEYS_RETRIES: "5"})
+        assert config.sdk_config.retries == 5
+        assert config.async_sdk_config.retries == 5
+        assert ClientConfig.patch_from(config).retries == 5
+        # An explicit count wins
+        assert ClientConfig.patch_from(config, retries=0).retries == 0
+        assert ClientConfig(host=self.host, retries=2).retries == 2
+        assert ClientConfig(use_cloud_host=True, retries=2).retries == 0
 
     def test_base_urls(self):
         assert self.config.base_url == "{}/api/v1".format(self.host)
