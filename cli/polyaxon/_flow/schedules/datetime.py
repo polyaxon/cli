@@ -48,8 +48,8 @@ class V1DateTimeSchedule(BaseSchemaModel):
 
     ### startAt
 
-    Optional field to set the start time for kicking the first execution,
-    all following executions will be relative to this time.
+    The component runs once at this time. If the time has already
+    passed when the schedule is submitted, the run is due immediately.
 
     ```yaml
     >>> schedule:
@@ -65,7 +65,7 @@ class V1DateTimeSchedule(BaseSchemaModel):
 
     @property
     def max_runs(self):
-        return 0
+        return 1
 
     @property
     def end_at(self):

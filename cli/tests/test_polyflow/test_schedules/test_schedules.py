@@ -112,9 +112,9 @@ class TestScheduleConfigs(BaseTestCase):
             V1DateTimeSchedule.from_dict(config_dict)
 
         config_dict = {"kind": "datetime", "startAt": now().isoformat()}
-        assert V1DateTimeSchedule.from_dict(config_dict).to_json() == orjson_dumps(
-            config_dict
-        )
+        schedule = V1DateTimeSchedule.from_dict(config_dict)
+        assert schedule.max_runs == 1
+        assert schedule.to_json() == orjson_dumps(config_dict)
 
     def test_schedule(self):
         configs = [
