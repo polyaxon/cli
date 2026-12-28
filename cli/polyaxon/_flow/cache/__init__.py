@@ -95,13 +95,10 @@ class V1Cache(BaseSchemaModel):
 
     ### sections
 
-    By default the cache manager will consider the state of the `init`, `connections`,
-    and `containers` (command and args) to trigger the cache hit logic.
-    You may want to discard a section from being considered for
-    the cache state calculation.
-
-    This field gives you allows to define the sections that should be used
-    to calculate the cache state.
+    By default the cache key includes `init`, `connections` and `containers`.
+    For containers it includes the image, command, arguments, `env` and `envFrom`.
+    The image supplied by a build is excluded because its tag can change on each run.
+    Use `sections` to select which sections to include.
 
     ```yaml
     >>> cache:

@@ -936,6 +936,12 @@ def skip(ctx, project, uid, yes):
     default=False,
     help="A flag to tell Polyaxon that polyaxonfile is a full specification.",
 )
+@click.option(
+    "--cache",
+    type=bool,
+    help="Enable or disable caching for pipeline runs. "
+    "Explicit settings on individual operations take precedence.",
+)
 @click.pass_context
 @clean_outputs
 def restart(
@@ -950,6 +956,7 @@ def restart(
     copy_files,
     polyaxonfile,
     recompile,
+    cache,
 ):
     """Restart run.
 
@@ -962,6 +969,9 @@ def restart(
 
     \b
     $ polyaxon ops restart --uid 8aac02e3a62a4f0aaa257c59da5eab80
+
+    \b
+    $ polyaxon ops restart --cache=yes
     """
     from polyaxon._cli.context import resolve_run
     from polyaxon._client.run import RunClient
@@ -969,9 +979,15 @@ def restart(
     from polyaxon._polyaxonfile import read_polyaxonfile
 
     content = None
-    if polyaxonfile:
-        data = ConfigSpec.read_from(polyaxonfile)
-        content = read_polyaxonfile(data, is_preset=True).to_source_json()
+    if polyaxonfile or (cache is not None and not recompile):
+        data = ConfigSpec.read_from(polyaxonfile) if polyaxonfile else {}
+        preset = read_polyaxonfile(data, is_preset=True)
+        if cache is not None:
+            # Like polyaxon run, send the switch understood by 2.22 servers.
+            preset.patch(
+                read_polyaxonfile({"cache": {"disable": not cache}}, is_preset=True)
+            )
+        content = preset.to_source_json()
 
     owner, _, project_name, run_uuid = resolve_run(
         project or ctx.obj.get("project"),

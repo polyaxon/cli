@@ -953,6 +953,56 @@ class TestCliRuns(BaseCommandTestCase):
         assert stop.call_count == 1
 
     @patch("polyaxon._cli.context.resolve_run")
+    @patch("polyaxon._client.run.RunClient")
+    def test_restart_cache(self, run_client, resolve_run):
+        resolve_run.return_value = ("owner", None, "project", RUN_UUID)
+        restart = run_client.return_value.restart
+        restart.return_value = V1Run(uuid=RUN_UUID)
+
+        def invoke(*args):
+            restart.reset_mock()
+            result = self.runner.invoke(ops, ["restart", *args])
+            assert result.exit_code == 0, (result.output, result.exception)
+            restart.assert_called_once()
+            return restart.call_args.kwargs
+
+        assert invoke()["content"] is None
+        assert invoke("--recompile", "--cache=yes")["content"] is None
+        for value, disable in (("yes", False), ("no", True), ("1", False), ("f", True)):
+            body = invoke(f"--cache={value}")
+            assert orjson_loads(body["content"])["cache"] == {"disable": disable}
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "job.yaml"
+            source.write_text("run: {kind: job, container: {image: app}}\n")
+            override = Path(directory) / "override.yaml"
+            files = ["-f", str(source), "-f", str(override)]
+            for switch, value, options in (
+                ("enable", "no", []),
+                ("disable", "yes", ["--copy", "--recompile"]),
+            ):
+                override.write_text(
+                    f"cache: {{{switch}: true, ttl: 60, io: [x], sections: [init]}}\n"
+                    "schedule: null\n"
+                )
+                body = invoke(*files, *options, f"--cache={value}")
+                assert body["copy"] == body["recompile"] == bool(options)
+                submitted = orjson_loads(body["content"])
+                assert submitted["run"]["container"]["image"] == "app"
+                assert submitted["schedule"] is None
+                assert submitted["cache"] == {
+                    "disable": value == "no",
+                    "ttl": 60,
+                    "io": ["x"],
+                    "sections": ["init"],
+                }
+
+        restart.reset_mock()
+        result = self.runner.invoke(ops, ["restart", "--cache=invalid"])
+        assert result.exit_code == 2
+        restart.assert_not_called()
+
+    @patch("polyaxon._cli.context.resolve_run")
     def test_rerun_shared_files_preserve_content_and_metadata(self, resolve_run):
         resolve_run.return_value = ("owner", None, "project", RUN_UUID)
         with tempfile.TemporaryDirectory() as directory:
