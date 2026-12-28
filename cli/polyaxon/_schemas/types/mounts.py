@@ -11,12 +11,15 @@ class V1Mount(BaseTypeConfig):
 
     Mounts are used by the CLI to upload local files or directories when
     submitting an operation. A mount can be declared as an object with `from`
-    and `to` fields, or as a shorthand string in the form `from:to`. If `to`
-    is omitted, the upload goes to the run's artifacts root.
+    and `to` fields, or as a shorthand string in the form `from:to`.
+
+    `to` specifies the destination directory and defaults to the run's
+    artifacts root. Uploaded files keep their original names. You cannot
+    use `to` to rename a file.
 
     Args:
         path_from: str, optional, source path on the local machine.
-        path_to: str, optional, destination path in the run context.
+        path_to: str, optional, destination directory in the run's artifacts.
 
     ## YAML usage
 
@@ -24,7 +27,7 @@ class V1Mount(BaseTypeConfig):
     >>> mount:
     >>>   - from: ./src
     >>>     to: /workspace/src
-    >>>   - ./requirements.txt:/workspace/requirements.txt
+    >>>   - ./requirements.txt:/workspace
     >>>   - ./config.yaml
     ```
 
@@ -34,7 +37,7 @@ class V1Mount(BaseTypeConfig):
     >>> from polyaxon._schemas.types.mounts import V1Mount
     >>> mount = [
     >>>     V1Mount(path_from="./src", path_to="/workspace/src"),
-    >>>     V1Mount(path_from="./requirements.txt", path_to="/workspace/requirements.txt"),
+    >>>     V1Mount(path_from="./requirements.txt", path_to="/workspace"),
     >>> ]
     ```
     """
