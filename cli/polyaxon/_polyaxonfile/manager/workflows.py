@@ -25,6 +25,7 @@ def _prepare_child_source(
         "trigger",
         "build",
         "skip_on_upstream_skip",
+        "allow_failure",
         "inputs",
         "outputs",
         "run",

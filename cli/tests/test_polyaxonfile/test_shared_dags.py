@@ -457,6 +457,7 @@ class TestSharedDags(BaseTestCase):
                         "trigger": "all_failed",
                         "conditions": "{{ False }}",
                         "skipOnUpstreamSkip": True,
+                        "allowFailure": True,
                         "joins": [
                             {
                                 "query": "status:succeeded",
@@ -502,6 +503,7 @@ class TestSharedDags(BaseTestCase):
         assert effective.joins is None
         assert effective.trigger is None
         assert effective.skip_on_upstream_skip is None
+        assert effective.allow_failure is None
         assert effective.schedule is None
         child = dag.get_op_spec_by_name("consumer")
         assert child.component.schedule is not None
@@ -520,6 +522,7 @@ class TestSharedDags(BaseTestCase):
                     "trigger": "all_succeeded",
                     "conditions": "{{ True }}",
                     "skipOnUpstreamSkip": False,
+                    "allowFailure": False,
                     "joins": [
                         {
                             "query": "status:succeeded",
@@ -534,6 +537,7 @@ class TestSharedDags(BaseTestCase):
                         "trigger": "all_failed",
                         "conditions": "{{ False }}",
                         "skipOnUpstreamSkip": True,
+                        "allowFailure": True,
                         "schedule": {"kind": "cron", "cron": "0 * * * *"},
                         "run": {"kind": "job", "container": {"image": "busybox:1.36"}},
                     },
@@ -550,6 +554,7 @@ class TestSharedDags(BaseTestCase):
                 assert compiled.trigger == "all_succeeded"
                 assert compiled.conditions == "{{ True }}"
                 assert compiled.skip_on_upstream_skip is False
+                assert compiled.allow_failure is False
                 assert compiled.joins == authored.joins
                 assert compiled.schedule is None
                 assert compiled.contexts[0].name == "score"

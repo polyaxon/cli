@@ -93,6 +93,7 @@ class BaseOp(BaseComponent, MatrixMixin, ScheduleMixin):
     skip_on_upstream_skip: Optional[bool] = Field(
         alias="skipOnUpstreamSkip", default=None
     )
+    allow_failure: Optional[bool] = Field(alias="allowFailure", default=None)
 
     def get_matrix_kind(self):
         return self.matrix.kind if self.matrix else None

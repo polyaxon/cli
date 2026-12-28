@@ -142,6 +142,7 @@ class TestSharedSchedule(BaseTestCase):
             "trigger": "all_succeeded",
             "build": {"hubRef": "builder"},
             "skipOnUpstreamSkip": True,
+            "allowFailure": True,
         }
         for strategy in PatchStrategy:
             with self.subTest(strategy=strategy):
@@ -223,6 +224,7 @@ class TestSharedSchedule(BaseTestCase):
                         "trigger",
                         "build",
                         "skip_on_upstream_skip",
+                        "allow_failure",
                         "run_patch",
                     ):
                         assert getattr(current, field) is None

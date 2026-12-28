@@ -244,6 +244,7 @@ class TestSharedMatrix(BaseTestCase):
             "build": {"hubRef": "builder"},
             "isApproved": True,
             "skipOnUpstreamSkip": True,
+            "allowFailure": True,
         }
         for strategy, section in product(PatchStrategy, ("environment", "kubernetes")):
             with self.subTest(strategy=strategy, section=section):
@@ -306,6 +307,7 @@ class TestSharedMatrix(BaseTestCase):
                         "build",
                         "is_approved",
                         "skip_on_upstream_skip",
+                        "allow_failure",
                         "container",
                         "cmd",
                         "env",

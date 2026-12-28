@@ -46,6 +46,7 @@ class Sections:
     TRIGGER = "trigger"
     CONDITIONS = "conditions"
     SKIP_ON_UPSTREAM_SKIP = "skipOnUpstreamSkip"
+    ALLOW_FAILURE = "allowFailure"
     HUB_REF = "hubRef"
     DAG_REF = "dagRef"
     PATH_REF = "pathRef"
@@ -85,6 +86,7 @@ class Sections:
         TRIGGER,
         CONDITIONS,
         SKIP_ON_UPSTREAM_SKIP,
+        ALLOW_FAILURE,
         HUB_REF,
         DAG_REF,
         PATH_REF,

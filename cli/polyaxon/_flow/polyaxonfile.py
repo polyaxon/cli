@@ -1468,6 +1468,7 @@ class V1Operation(V1Polyaxonfile):
         trigger: [trigger](/docs/references/polyaxonfile/orchestration/dag/dependencies/#trigger), optional
         conditions: [conditions](/docs/scheduling/scheduling-strategies/conditional-scheduling/#conditional-scheduling), optional  # noqa
         skip_on_upstream_skip: [skip_on_upstream_skip](/docs/references/polyaxonfile/orchestration/dag/dependencies/#skiponupstreamskip), optional  # noqa
+        allow_failure: [allow_failure](/docs/references/polyaxonfile/orchestration/dag/dependencies/#allowfailure), optional  # noqa
         run_patch: Dict, optional
         hub_ref: str, optional
         dag_ref: str, optional

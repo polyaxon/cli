@@ -202,6 +202,7 @@ def compose_polyaxonfile(
             "conditions",
             "joins",
             "skip_on_upstream_skip",
+            "allow_failure",
             "schedule",
         ):
             setattr(effective, field, deepcopy(getattr(local, field)))
