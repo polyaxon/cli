@@ -43,7 +43,12 @@ from polyaxon._client.decorators import (
 from polyaxon._client.mixin import ClientMixin
 from polyaxon._client.store import AsyncPolyaxonStore, PolyaxonStore
 from polyaxon._config.spec import ConfigSpec
-from polyaxon._constants.metadata import META_COPY_ARTIFACTS, META_RECOMPILE, META_TMUX
+from polyaxon._constants.metadata import (
+    META_COPY_ARTIFACTS,
+    META_FROM_OP,
+    META_RECOMPILE,
+    META_TMUX,
+)
 from polyaxon._containers.names import MAIN_CONTAINER_NAMES
 from polyaxon._contexts import paths as ctx_paths
 from polyaxon._env_vars.getters import (
@@ -564,7 +569,11 @@ class RunClient(ClientMixin):
         name: Optional[str] = None,
         description: Optional[str] = None,
         tags: Optional[Union[str, List[str]]] = None,
+        from_op: Optional[str] = None,
     ) -> Tuple[V1Run, bool]:
+        use_copy = bool(copy or copy_dirs or copy_files)
+        if from_op is not None and use_copy:
+            raise PolyaxonClientException("Cannot restart from an op in copy mode.")
         content = self._normalize_operation_content(content)
         body = V1Run.model_construct(content=content)
         if name:
@@ -589,7 +598,10 @@ class RunClient(ClientMixin):
         if recompile:
             body.meta_info = body.meta_info or {}
             body.meta_info[META_RECOMPILE] = True
-        return body, bool(copy or copy_dirs or copy_files)
+        if from_op is not None:
+            body.meta_info = body.meta_info or {}
+            body.meta_info[META_FROM_OP] = from_op
+        return body, use_copy
 
     def _build_resume_body(
         self,
@@ -2247,6 +2259,7 @@ class RunClient(ClientMixin):
         name: Optional[str] = None,
         description: Optional[str] = None,
         tags: Optional[Union[str, List[str]]] = None,
+        from_op: Optional[str] = None,
         **kwargs,
     ):
         """Restarts the current run
@@ -2262,6 +2275,7 @@ class RunClient(ClientMixin):
             name: str, optional, default: None, name to use for the restarted run.
             description: str, optional, default: None, description to use for the restarted run.
             tags: list[str], optional, default: None, tags to use for the restarted run.
+            from_op: str, optional, default: None, name of the DAG operation to restart from.
 
         Returns:
             V1Run instance.
@@ -2275,6 +2289,7 @@ class RunClient(ClientMixin):
             name=name,
             description=description,
             tags=tags,
+            from_op=from_op,
         )
         if use_copy:
             return self.client.runs_v1.copy_run(
@@ -4248,6 +4263,7 @@ class AsyncRunClient(RunClient):
         name: Optional[str] = None,
         description: Optional[str] = None,
         tags: Optional[Union[str, List[str]]] = None,
+        from_op: Optional[str] = None,
         **kwargs,
     ):
         body, use_copy = self._build_restart_body(
@@ -4259,6 +4275,7 @@ class AsyncRunClient(RunClient):
             name=name,
             description=description,
             tags=tags,
+            from_op=from_op,
         )
         if use_copy:
             return await self.client.runs_v1.copy_run(

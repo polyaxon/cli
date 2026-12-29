@@ -953,6 +953,26 @@ class TestCliRuns(BaseCommandTestCase):
         assert stop.call_count == 1
 
     @patch("polyaxon._cli.context.resolve_run")
+    @patch("polyaxon._sdk.api.runs_v1_api.RunsV1Api.copy_run")
+    @patch("polyaxon._sdk.api.runs_v1_api.RunsV1Api.restart_run")
+    def test_restart_from_op(self, restart, copy_run, resolve_run):
+        resolve_run.return_value = ("owner", None, "project", RUN_UUID)
+        restart.return_value = V1Run(uuid=RUN_UUID)
+        args = ["restart", "--from-op", "train"]
+        result = self.runner.invoke(ops, args)
+        assert result.exit_code == 0, (result.output, result.exception)
+        body = restart.call_args.kwargs["body"]
+        assert body.content is None
+        assert body.meta_info == {"from_op": "train"}
+
+        for option in ("--copy", "--copy-dir=data", "--copy-file=model.bin"):
+            result = self.runner.invoke(ops, [*args, option])
+            assert result.exit_code == 1, (result.output, result.exception)
+            assert "Cannot restart from an op in copy mode." in result.output
+        restart.assert_called_once()
+        copy_run.assert_not_called()
+
+    @patch("polyaxon._cli.context.resolve_run")
     @patch("polyaxon._client.run.RunClient")
     def test_restart_cache(self, run_client, resolve_run):
         resolve_run.return_value = ("owner", None, "project", RUN_UUID)

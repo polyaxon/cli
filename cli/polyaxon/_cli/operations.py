@@ -942,6 +942,10 @@ def skip(ctx, project, uid, yes):
     help="Enable or disable caching for pipeline runs. "
     "Explicit settings on individual operations take precedence.",
 )
+@click.option(
+    "--from-op",
+    help="Restart a DAG from this operation, keeping finished results where possible.",
+)
 @click.pass_context
 @clean_outputs
 def restart(
@@ -957,6 +961,7 @@ def restart(
     polyaxonfile,
     recompile,
     cache,
+    from_op,
 ):
     """Restart run.
 
@@ -972,6 +977,9 @@ def restart(
 
     \b
     $ polyaxon ops restart --cache=yes
+
+    \b
+    $ polyaxon ops restart --from-op train
     """
     from polyaxon._cli.context import resolve_run
     from polyaxon._client.run import RunClient
@@ -1011,13 +1019,14 @@ def restart(
             copy=copy,
             copy_dirs=copy_dirs,
             copy_files=copy_files,
+            from_op=from_op,
         )
         Printer.success(
             "Run was {} with uid {}".format(
                 "copied" if copy else "restarted", response.uuid
             )
         )
-    except (ApiException, HTTPError) as e:
+    except (ApiException, HTTPError, PolyaxonClientException) as e:
         handle_cli_error(e, message="Could not restart run `{}`.".format(run_uuid))
         sys.exit(1)
 

@@ -1266,7 +1266,7 @@ class TestAsyncRunClient(BaseTestCase, IsolatedAsyncioTestCase):
         sdk_client.runs_v1.copy_run = AsyncMock()
         client = self.make_client(sdk_client)
 
-        result = await client.restart(name="restarted")
+        result = await client.restart(name="restarted", from_op="train")
 
         assert result is response
         assert sdk_client.runs_v1.restart_run.call_count == 1
@@ -1274,7 +1274,7 @@ class TestAsyncRunClient(BaseTestCase, IsolatedAsyncioTestCase):
         assert "async_req" not in sdk_client.runs_v1.restart_run.call_args[1]
         body = sdk_client.runs_v1.restart_run.call_args.kwargs["body"]
         assert body.content is None
-        assert body.meta_info is None
+        assert body.meta_info == {"from_op": "train"}
 
     async def test_resume_awaits_resume_run_with_built_body(self):
         sdk_client = AsyncPolyaxonClientMock()
