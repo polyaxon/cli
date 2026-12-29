@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict
 
 from polyaxon import settings
 from polyaxon._client.uploads import UPLOAD_FAILED_MESSAGE
-from polyaxon._constants.metadata import META_CONCURRENCY
+from polyaxon._constants.metadata import META_CALL_KEY, META_CONCURRENCY
 from polyaxon._flow.run.enums import V1RunPending
 from polyaxon._functions.operation import worker_import
 from polyaxon._functions.pipeline import LocalPipeline, local_call
@@ -224,7 +224,7 @@ class TestRemote(BaseTestCase):
         assert kwargs["content"].params["a"].value == 1
         assert kwargs["content"].params["b"].value == 2
         assert kwargs["content"].params["a"].verbatim is True
-        assert "meta_info" not in kwargs
+        assert kwargs.get("meta_info") is None
         self.client.refresh_data.assert_called_once_with()
 
     def test_remote_is_bind_then_remote(self):
@@ -692,8 +692,7 @@ class TestRemote(BaseTestCase):
             add.map([1])
 
     def test_a_pods_map_joins_its_run(self):
-        get_run = self._in_pod()
-        get_run.return_value = SimpleNamespace(name="train", pipeline=None)
+        self._in_pod()
         self._map_runs((V1Statuses.SUCCEEDED, {"result": 3}))
         assert add.map([1]) == [3]
         assert self._pipelines() == ["parent1"]
@@ -722,18 +721,199 @@ class TestRemote(BaseTestCase):
             self.addCleanup(patcher.stop)
         self.client.get_statuses.return_value = (V1Statuses.SUCCEEDED, [])
         self.client.run_data = SimpleNamespace(outputs={"result": 3})
-        return self.client.client.runs_v1.get_run
+        get_run = self.client.client.runs_v1.get_run
+        get_run.return_value = SimpleNamespace(kind="job", pipeline=None)
+        self._map_runs()  # No earlier calls
+        return get_run
 
     def _pipelines(self):
         return [c.kwargs["pipeline"] for c in self.client.create.call_args_list]
 
+    def _previous(self, uuid, status, index=-1, pending=None, original=None):
+        meta = self.client.create.call_args_list[index].kwargs["meta_info"]
+        assert meta[META_CALL_KEY]
+        run = SimpleNamespace(
+            uuid=uuid, status=status, meta_info=meta, pending=pending, original=original
+        )
+        client = mock.MagicMock(run_uuid=uuid, run_data=run)
+        client.get_statuses.return_value = (status, [])
+        return client
+
+    def _replay(self, *calls, runtime="job"):
+        # A fresh pod for the same caller, now a DAG with the first pod's calls.
+        self.client.client.runs_v1.get_run.return_value = SimpleNamespace(
+            kind="dag", runtime=runtime, pipeline=None
+        )
+        self.caller = mock.MagicMock()
+        self.caller.list_children.return_value = SimpleNamespace(
+            results=[call.run_data for call in calls], count=len(calls)
+        )
+        clients = {"parent1": self.caller, **{call.run_uuid: call for call in calls}}
+        self.client_cls.side_effect = lambda run_uuid, **kw: (
+            self.client if run_uuid is None else clients[run_uuid]
+        )
+        self.client.create.reset_mock()
+        return mock.patch("polyaxon._functions.pipeline._pod_pipeline", None)
+
+    def test_replay_matches_arguments_and_numbers_only_identical_calls(self):
+        self._in_pod()
+        for n in (1, 2, 1):
+            add.submit(n)
+        first = self._previous("first", V1Statuses.SUCCEEDED, 0)
+        first.run_data.outputs = {"result": 2}
+        second = self._previous("second", V1Statuses.RUNNING, 1)
+        third = self._previous("third", V1Statuses.QUEUED, 2)
+        with self._replay(first, second, third):
+            assert add.submit(2).uuid == "second"
+            assert add.remote(a=1, b=1) == 2
+            assert asyncio.run(add.aio.submit(1)).uuid == "third"
+            self.client.create.assert_not_called()
+            add.submit(1)
+            add.submit(3)
+            assert self._pipelines() == ["parent1", "parent1"]
+        for call in (first, second, third):
+            call.resume.assert_not_called()
+        self.caller.list_children.assert_called_once_with(
+            query="created_at:_any_,upstream:parent1",
+            sort="created_at",
+            limit=100,
+            offset=0,
+        )
+
+    def test_replay_runs_a_services_calls_again(self):
+        # A notebook's kernel restarts: its next calls aren't the earlier ones
+        self._in_pod()
+        add.submit(1)
+        old = self._previous("old", V1Statuses.SUCCEEDED)
+        with self._replay(old, runtime="service"):
+            add.submit(1)
+        self.client.create.assert_called_once()
+        self.caller.list_children.assert_not_called()
+
+    def test_replay_matches_an_output_by_its_run(self):
+        self._in_pod()
+        first, second = [mock.MagicMock(run_uuid=uuid) for uuid in ("up1", "up2")]
+        for upstream in (first, second):
+            upstream.get_statuses.return_value = (V1Statuses.SUCCEEDED, [])
+            upstream.run_data = SimpleNamespace(outputs={"result": 7})
+        add.submit(Invocation(first, add.component))
+        previous = self._previous("old", V1Statuses.SUCCEEDED)
+        with self._replay(previous):
+            assert add.submit(Invocation(first, add.component)).uuid == "old"
+            self.client.create.assert_not_called()
+            add.submit(Invocation(second, add.component))
+        self.client.create.assert_called_once()
+
+    def test_replay_runs_a_call_with_new_settings_again(self):
+        self._in_pod()
+        add.submit(1)
+        previous = self._previous("old", V1Statuses.SUCCEEDED)
+        with self._replay(previous):
+            op(add.fn, image="new").submit(1)
+        self.client.create.assert_called_once()
+
+    def test_replay_waits_for_a_stopping_call_before_deciding(self):
+        self._in_pod()
+        add.submit(1)
+        old = self._previous("old", V1Statuses.RUNNING)
+        old.get_artifacts_tree.return_value = SimpleNamespace(files={}, dirs=["out"])
+
+        def refresh():
+            old.run_data.status = next(statuses)
+
+        old.refresh_data.side_effect = refresh
+        for final in (V1Statuses.SUCCEEDED, V1Statuses.STOPPED):
+            old.reset_mock()
+            old.run_data.status = V1Statuses.RUNNING
+            old.get_statuses.return_value = (final, [])
+            # It started stopping after the caller listed its runs.
+            statuses = iter([V1Statuses.STOPPING, final])
+            with self._replay(old):
+                assert add.submit(1).uuid == "old"
+            old.get_statuses.assert_called_once()
+            assert old.resume.called == (final == V1Statuses.STOPPED)
+            self.client.create.assert_not_called()
+
+    def test_replay_resumes_the_replacement_with_its_checkpoint(self):
+        self._in_pod()
+        add.submit(1)
+        old = self._previous("old", V1Statuses.STOPPED)
+        old.get_artifacts_tree.return_value = SimpleNamespace(files={}, dirs=[])
+        with self._replay(old):
+            add.submit(1)
+        old.resume.assert_not_called()
+        new = self._previous("new", V1Statuses.FAILED)
+        new.get_artifacts_tree.return_value = SimpleNamespace(files={"x": 1}, dirs=[])
+        with self._replay(old, new):
+            self.caller.list_children.side_effect = [
+                SimpleNamespace(results=[old.run_data], count=2),
+                SimpleNamespace(results=[new.run_data], count=2),
+            ]
+            assert add.submit(1).uuid == "new"
+        assert self.caller.list_children.call_args.kwargs["offset"] == 1
+        new.resume.assert_called_once_with()
+        self.client.create.assert_not_called()
+
+    @mock.patch("polyaxon._functions.runs.logger.warning")
+    def test_replay_logs_storage_errors_but_raises_request_errors(self, warn):
+        self._in_pod()
+        add.submit(1)
+        old = self._previous("old", V1Statuses.FAILED)
+        old.get_artifacts_tree.side_effect = [
+            _client_error(503),
+            SimpleNamespace(files={}, dirs=[], error="Access denied"),
+        ]
+        with self._replay(old), pytest.raises(PolyaxonClientException):
+            add.submit(1)
+        self.client.create.assert_not_called()
+        with self._replay(old):
+            add.submit(1)
+        self.client.create.assert_called_once()
+        assert "Access denied" in str(warn.call_args)
+        old.resume.assert_not_called()
+
+    def test_replay_replaces_stopped_builds_and_failed_cache_hits(self):
+        self._in_pod()
+        self._map_runs((V1Statuses.SUCCEEDED, {"result": 2}))
+        add.map([1])
+        add.submit(2)
+        build = self._previous(
+            "build", V1Statuses.STOPPED, 0, pending=V1RunPending.BUILD
+        )
+        hit = self._previous("hit", V1Statuses.FAILED, 1, original={"uuid": "source"})
+        with self._replay(build, hit):
+            assert add.map([1]) == [2]
+            add.submit(2)
+        assert self.client.create.call_count == 2
+        for call in (build, hit):
+            call.get_artifacts_tree.assert_not_called()
+            call.resume.assert_not_called()
+
+    def test_replay_resumes_a_successful_map_with_a_stopped_item(self):
+        self._in_pod()
+        self._map_runs((V1Statuses.SUCCEEDED, {"result": 2}))
+        add.map([1])
+        old = self._previous("map", V1Statuses.SUCCEEDED)
+        old.list_children.side_effect = [
+            SimpleNamespace(results=[SimpleNamespace(status=V1Statuses.STOPPED)]),
+            self.client.list_children.return_value,
+        ]
+        with self._replay(old):
+            assert add.map([1]) == [2]
+        old.resume.assert_called_once_with()
+        old.get_artifacts_tree.assert_not_called()
+        self.client.create.assert_not_called()
+        assert old.list_children.call_args_list[0].kwargs["query"] == (
+            "created_at:_any_,status:stopped"
+        )
+
     def test_a_pods_children_join_its_run(self):
         get_run = self._in_pod()
-        get_run.return_value = SimpleNamespace(name="train", pipeline=None)
         assert add.remote(1) == 3
         assert add.remote(2) == 3
         # The server makes the pod's run their pipeline: no other run
         get_run.assert_called_once_with("acme", "testing", "parent1")
+        self.client.list_children.assert_not_called()
         assert self._pipelines() == ["parent1", "parent1"]
         assert self.client.create.call_args.kwargs["upstream"] == "parent1"
         assert self.client_cls.call_count == 2
@@ -747,11 +927,15 @@ class TestRemote(BaseTestCase):
         ]
         assert add.remote(1) == 3
         get_run.assert_called_with("acme", "testing", "pipeline1")
+        # Its own earlier calls, in the pipeline of the run that called it
+        assert [c.kwargs["run_uuid"] for c in self.client_cls.call_args_list] == [
+            None,
+            "pipeline1",
+        ]
+        query = self.client.list_children.call_args.kwargs["query"]
+        assert query == "created_at:_any_,upstream:parent1"
         assert self._pipelines() == ["pipeline1"]
         assert self.client.create.call_args.kwargs["upstream"] == "parent1"
-        self.client_cls.assert_called_once_with(
-            owner="acme", project="testing", run_uuid=None
-        )
 
     def test_dag_op_children_stay_standalone(self):
         get_run = self._in_pod()
@@ -802,7 +986,6 @@ class TestRemote(BaseTestCase):
 
     def test_threads_share_one_pipeline(self):
         get_run = self._in_pod()
-        get_run.return_value = SimpleNamespace(name="train", pipeline=None)
         # One client for all: the pipeline reads it running
         self.client.get_statuses.return_value = (V1Statuses.RUNNING, [])
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -830,8 +1013,7 @@ class TestRemote(BaseTestCase):
         self.client.client.runs_v1.get_run.assert_not_called()
 
     def test_local_calls_in_a_pod_join_the_pods_pipeline(self):
-        get_run = self._in_pod()
-        get_run.return_value = SimpleNamespace(name="train", pipeline=None)
+        self._in_pod()
         assert driver(1) == 1
         # The pod's run owns it: the call isn't a run
         assert self._pipelines() == ["parent1"]
@@ -1548,7 +1730,6 @@ class TestRemote(BaseTestCase):
 
     def test_concurrent_aio_calls_share_a_pods_pipeline(self):
         get_run = self._in_pod()
-        get_run.return_value = SimpleNamespace(name="train", pipeline=None)
 
         async def main():
             return await asyncio.gather(*(add.aio.remote(i) for i in range(4)))

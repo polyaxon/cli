@@ -7,6 +7,7 @@ from clipped.utils.enums import get_enum_value
 from polyaxon import settings
 from polyaxon._client.run import RunClient
 from polyaxon._client.uploads import get_build
+from polyaxon._constants.metadata import META_CALL_KEY
 from polyaxon._flow.component.component import V1Component
 from polyaxon._flow.matrix.mapping import V1Mapping
 from polyaxon._flow.operations.operation import V1Operation
@@ -29,6 +30,7 @@ from polyaxon._functions.pipeline import (
 )
 from polyaxon._functions.runs import (
     get_client,
+    get_previous_call,
     get_reason,
     upload_mounts,
     wait_for_done,
@@ -289,7 +291,8 @@ class Operation:
             # A call runs once; `polyaxon run -f` starts the schedule
             content.component.schedule = None
         mounts = self._operation.component.get_resolved_mount()
-        pipeline, upstream = get_pipeline(client, local)
+        context = get_pipeline(client, local)
+        pipeline, upstream = context.join() if context else (None, None)
         if mounts and not pipeline:
             if settings.CLIENT_CONFIG.is_managed:
                 raise SourceError(
@@ -319,11 +322,20 @@ class Operation:
                     ),
                     run_uuid=None,
                 )
+            meta_info = None
+            if upstream and settings.CLIENT_CONFIG.is_managed:
+                key, previous = context.next_call(upstream, content)
+                if previous:
+                    old = get_previous_call(previous, is_map=content.matrix is not None)
+                    if old:
+                        return Invocation(old, content.component, self._result_class)
+                meta_info = {META_CALL_KEY: key}
             # In a pipeline, its mounts pick from the pipeline's upload
             client.create(
                 content=content,
                 pipeline=pipeline,
                 upstream=upstream,
+                meta_info=meta_info,
             )
         return Invocation(client, self._operation.component, self._result_class)
 

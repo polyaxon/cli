@@ -5,12 +5,10 @@ from polyaxon._client.run import RunClient
 from polyaxon._flow.component.component import V1Component
 from polyaxon._functions.exceptions import ArgumentError, InvocationError, MapError
 from polyaxon._functions.operation import get_result
-from polyaxon._functions.runs import get_client, wait_for_done
+from polyaxon._functions.runs import get_client, list_runs, wait_for_done
 from polyaxon._schemas.lifecycle import LifeCycle
 
 
-# Runs listed per request
-PAGE_SIZE = 100
 _MISSING = object()
 
 
@@ -36,23 +34,6 @@ def get_items(iterables: Sequence[Iterable]) -> Iterator[Tuple]:
         yield item
 
 
-def _list_runs(client: RunClient) -> List[Any]:
-    """The map's runs, in input order: it creates them in that order."""
-    runs = []
-    while True:
-        page = client.list_children(
-            # A list defaults to the last month's runs
-            query="created_at:_any_",
-            sort="created_at",
-            limit=PAGE_SIZE,
-            offset=len(runs),
-        )
-        results = page.results or []
-        runs += results
-        if not results or len(runs) >= (page.count or 0):
-            return runs
-
-
 def get_results(
     client: RunClient,
     component: V1Component,
@@ -64,7 +45,8 @@ def get_results(
     name = component.name
     status, conditions = wait_for_done(client, None)
     try:
-        runs = _list_runs(client)
+        # In input order: the map creates them in that order
+        runs = list_runs(client)
         # The list leaves out how a run ended
         conditions_by_run = {
             run.uuid: get_client(run_uuid=run.uuid).get_statuses()[1]

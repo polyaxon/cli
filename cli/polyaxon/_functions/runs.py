@@ -1,6 +1,6 @@
 from pathlib import PurePosixPath
 import time
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 from clipped.utils.enums import get_enum_value
 from polyaxon import settings
@@ -14,6 +14,11 @@ from polyaxon._schemas.types.mounts import V1Mount
 from polyaxon._sdk.retry import retry_deadline
 from polyaxon._utils.cli_constants import DEFAULT_SYMLINK_MODE
 from polyaxon.exceptions import PolyaxonClientException
+from polyaxon.logger import logger
+
+
+# Runs listed per request
+PAGE_SIZE = 100
 
 
 class Wait:
@@ -74,6 +79,63 @@ def get_client(run_uuid: Optional[str] = None) -> RunClient:
         owner, project, _ = get_run_info()
         return RunClient(owner=owner, project=project, run_uuid=run_uuid)
     return RunClient(run_uuid=run_uuid)
+
+
+def list_runs(client: RunClient, query: Optional[str] = None) -> List[Any]:
+    """The runs of the client's pipeline, in the order they were created."""
+    # A list defaults to the last month's runs
+    query = ",".join(filter(None, ["created_at:_any_", query]))
+    runs = []
+    while True:
+        page = client.list_children(
+            query=query,
+            sort="created_at",
+            limit=PAGE_SIZE,
+            offset=len(runs),
+        )
+        results = page.results or []
+        runs += results
+        if not results or len(runs) >= (page.count or 0):
+            return runs
+
+
+def get_previous_call(run_uuid: str, is_map: bool) -> Optional[RunClient]:
+    """Attach or resume a matching call. Return None if it needs a new run."""
+    client = get_client(run_uuid)
+    # The caller may have spent hours on earlier calls since listing its runs.
+    client.refresh_data()
+    if LifeCycle.is_stopping(client.run_data.status):
+        wait_for_done(client, None)
+        client.refresh_data()
+    run = client.run_data
+    if not LifeCycle.is_done(run.status):
+        return client
+    if LifeCycle.succeeded(run.status):
+        # A map can succeed with a stopped item, which still raises MapError.
+        if (
+            not is_map
+            or not client.list_children(
+                query="created_at:_any_,status:stopped", limit=1
+            ).results
+        ):
+            return client
+
+    if run.pending or run.original:
+        return None
+    if not is_map:
+        # A call stopped before its first sync may lack even its uploaded code.
+        # Its own client: listing points it at the agent, as uploading does
+        tree = get_client(run_uuid).get_artifacts_tree()
+        error = getattr(tree, "error", None)
+        if error:
+            logger.warning(
+                "Could not list files for %s. Starting a new call. %s", run_uuid, error
+            )
+            return None
+        if not tree.files and not tree.dirs:
+            return None
+    client.resume()
+    return client
 
 
 def upload_mounts(

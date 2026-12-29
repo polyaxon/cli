@@ -2,19 +2,20 @@ import asyncio
 from contextlib import contextmanager
 from pathlib import Path
 import threading
-from typing import Iterator, Optional, Tuple, Union
+from typing import Dict, Iterator, Optional, Tuple, Union
 
 from clipped.utils.enums import get_enum_value
+from clipped.utils.hashing import hash_value
 from polyaxon import settings
 from polyaxon._client.client import PolyaxonClient
 from polyaxon._client.run import RunClient
-from polyaxon._constants.metadata import META_CONCURRENCY
+from polyaxon._constants.metadata import META_CALL_KEY, META_CONCURRENCY
 from polyaxon._env_vars.getters.run import get_run_info
 from polyaxon._flow.component.component import V1Component
 from polyaxon._flow.operations.operation import V1Operation
 from polyaxon._flow.run.enums import V1PipelineKind, V1RunKind
 from polyaxon._functions.exceptions import PipelineError, SourceError
-from polyaxon._functions.runs import get_client, upload_mounts
+from polyaxon._functions.runs import get_client, list_runs, upload_mounts
 from polyaxon._schemas.lifecycle import V1Statuses
 from polyaxon.logger import logger
 from traceml import tracking
@@ -64,20 +65,43 @@ class PodPipeline(Pipeline):
     def __init__(self, api: PolyaxonClient):
         super().__init__()
         self._api = api
+        self._previous: Dict[str, str] = {}
+        self._counts: Dict[str, int] = {}
 
     def _start(self) -> Tuple[Optional[str], Optional[str]]:
         owner, project, run_uuid = get_run_info()
         run = self._api.runs_v1.get_run(owner, project, run_uuid)
-        if not run.pipeline:
-            # The server promotes this run when it accepts the first child.
+        if run.pipeline:
+            # A regular DAG, matrix or schedule op: its children stay standalone
+            if run.pipeline.kind != V1PipelineKind.DAG:
+                return None, None
+            pipeline = self._api.runs_v1.get_run(owner, project, run.pipeline.uuid)
+            if pipeline.runtime not in (V1RunKind.JOB, V1RunKind.SERVICE):
+                return None, None
+        elif run.kind != V1RunKind.DAG or run.runtime != V1RunKind.JOB:
+            # Before the first call the server hasn't promoted this run yet. In a
+            # notebook, the same call after a restart is a new one.
             return run_uuid, run_uuid
-        # A regular DAG, matrix or schedule op: its children stay standalone
-        if run.pipeline.kind != V1PipelineKind.DAG:
-            return None, None
-        pipeline = self._api.runs_v1.get_run(owner, project, run.pipeline.uuid)
-        if pipeline.runtime not in (V1RunKind.JOB, V1RunKind.SERVICE):
-            return None, None
-        return run.pipeline.uuid, run_uuid
+
+        # Snapshot before this attempt submits anything. A replacement keeps
+        # the same key, so the last run in creation order wins.
+        pipeline_uuid = run.pipeline.uuid if run.pipeline else run_uuid
+        children = list_runs(get_client(pipeline_uuid), "upstream:{}".format(run_uuid))
+        for child in children:
+            key = (child.meta_info or {}).get(META_CALL_KEY)
+            if key:
+                self._previous[key] = child.uuid
+        return pipeline_uuid, run_uuid
+
+    def next_call(self, caller: str, content: V1Operation) -> Tuple[str, Optional[str]]:
+        """The key of this call, and its run in an earlier attempt, if any."""
+        # The upstream filter also finds runs that only read the caller's outputs.
+        digest = hash_value([caller, content.to_json()], hash_length=None)
+        with self._lock:
+            number = self._counts.get(digest, 0)
+            self._counts[digest] = number + 1
+        key = f"{digest}:{number}"
+        return key, self._previous.get(key)
 
 
 class LocalPipeline(Pipeline):
@@ -289,13 +313,11 @@ def get_local_pipeline() -> Optional[LocalPipeline]:
 
 def get_pipeline(
     client: RunClient, local: Optional[LocalPipeline]
-) -> Tuple[Optional[str], Optional[str]]:
-    """Return the owner and the immediate caller."""
+) -> Optional[Pipeline]:
     global _pod_pipeline
     if not settings.CLIENT_CONFIG.is_managed:
-        return local.join() if local else (None, None)
+        return local
     with _pipeline_lock:
         if _pod_pipeline is None:
             _pod_pipeline = PodPipeline(client.client)
-        pipeline = _pod_pipeline
-    return pipeline.join()
+        return _pod_pipeline
