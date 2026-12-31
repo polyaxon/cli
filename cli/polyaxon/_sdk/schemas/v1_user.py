@@ -11,3 +11,4 @@ class V1User(BaseAllowSchemaModel):
     kind: Optional[StrictStr] = None
     theme: Optional[int] = None
     organization: Optional[StrictStr] = None
+    timezone: Optional[StrictStr] = None

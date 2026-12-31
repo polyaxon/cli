@@ -16,6 +16,16 @@ def get_user_info(user):
     Printer.dict_tabulate(response)
 
 
+def set_user_config(user):
+    from polyaxon._managers.client import ClientConfigManager
+    from polyaxon._managers.user import UserConfigManager
+
+    UserConfigManager.set_config(user)
+    client_config = ClientConfigManager.get_config_or_default()
+    client_config.timezone = user.timezone
+    ClientConfigManager.set_config(client_config)
+
+
 @click.command()
 @click.option("--token", "-t", help="Polyaxon token.")
 @click.option("--username", "-u", help="Polyaxon username or email.")
@@ -106,7 +116,7 @@ def login(token, username, password):
         sys.exit(1)
     access_token = AccessTokenConfig(username=user.username, token=access_auth.token)
     AuthConfigManager.set_config(access_token)
-    UserConfigManager.set_config(user)
+    set_user_config(user)
     polyaxon_client.config.token = access_auth.token
     Printer.success("Login successful")
     get_user_info(user)
@@ -141,6 +151,7 @@ def whoami():
         polyaxon_client = PolyaxonClient()
         user = polyaxon_client.users_v1.get_user()
         get_user_info(user)
+        set_user_config(user)
     except ApiException as e:
         if e.status == 403:
             session_expired()
