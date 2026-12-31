@@ -3632,6 +3632,10 @@ class OrganizationsV1Api(BaseApi):
                 description="Setting to configure default archived deletion interval."
             ),
         ] = None,
+        organization_allow_member_project_creation: Annotated[
+            Optional[bool],
+            Field(description="Allow organization members to create projects."),
+        ] = None,
         **kwargs,
     ) -> V1Organization:  # noqa: E501
         """Get organization settings  # noqa: E501
@@ -3639,7 +3643,7 @@ class OrganizationsV1Api(BaseApi):
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
 
-        >>> thread = api.get_organization_settings(owner, organization_user, organization_user_email, organization_name, organization_is_public, organization_created_at, organization_updated_at, organization_support_revoke_at, organization_expiration, organization_role, organization_queue, organization_default_presets, organization_default_presets_ordered, organization_is_cloud_viewable, organization_archived_deletion_interval, async_req=True)
+        >>> thread = api.get_organization_settings(owner, organization_user, organization_user_email, organization_name, organization_is_public, organization_created_at, organization_updated_at, organization_support_revoke_at, organization_expiration, organization_role, organization_queue, organization_default_presets, organization_default_presets_ordered, organization_is_cloud_viewable, organization_archived_deletion_interval, organization_allow_member_project_creation, async_req=True)
         >>> result = thread.get()
 
         :param owner: Owner of the namespace (required)
@@ -3672,6 +3676,8 @@ class OrganizationsV1Api(BaseApi):
         :type organization_is_cloud_viewable: bool
         :param organization_archived_deletion_interval: Setting to configure default archived deletion interval.
         :type organization_archived_deletion_interval: int
+        :param organization_allow_member_project_creation: Allow organization members to create projects.
+        :type organization_allow_member_project_creation: bool
         :param async_req: Whether to execute the request asynchronously.
         :type async_req: bool, optional
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -3704,6 +3710,7 @@ class OrganizationsV1Api(BaseApi):
             organization_default_presets_ordered,
             organization_is_cloud_viewable,
             organization_archived_deletion_interval,
+            organization_allow_member_project_creation,
             **kwargs,
         )  # noqa: E501
 
@@ -3761,6 +3768,10 @@ class OrganizationsV1Api(BaseApi):
                 description="Setting to configure default archived deletion interval."
             ),
         ] = None,
+        organization_allow_member_project_creation: Annotated[
+            Optional[bool],
+            Field(description="Allow organization members to create projects."),
+        ] = None,
         **kwargs,
     ):  # noqa: E501
         """Get organization settings  # noqa: E501
@@ -3768,7 +3779,7 @@ class OrganizationsV1Api(BaseApi):
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
 
-        >>> thread = api.get_organization_settings_with_http_info(owner, organization_user, organization_user_email, organization_name, organization_is_public, organization_created_at, organization_updated_at, organization_support_revoke_at, organization_expiration, organization_role, organization_queue, organization_default_presets, organization_default_presets_ordered, organization_is_cloud_viewable, organization_archived_deletion_interval, async_req=True)
+        >>> thread = api.get_organization_settings_with_http_info(owner, organization_user, organization_user_email, organization_name, organization_is_public, organization_created_at, organization_updated_at, organization_support_revoke_at, organization_expiration, organization_role, organization_queue, organization_default_presets, organization_default_presets_ordered, organization_is_cloud_viewable, organization_archived_deletion_interval, organization_allow_member_project_creation, async_req=True)
         >>> result = thread.get()
 
         :param owner: Owner of the namespace (required)
@@ -3801,6 +3812,8 @@ class OrganizationsV1Api(BaseApi):
         :type organization_is_cloud_viewable: bool
         :param organization_archived_deletion_interval: Setting to configure default archived deletion interval.
         :type organization_archived_deletion_interval: int
+        :param organization_allow_member_project_creation: Allow organization members to create projects.
+        :type organization_allow_member_project_creation: bool
         :param async_req: Whether to execute the request asynchronously.
         :type async_req: bool, optional
         :param _return_http_data_only: response data without head status code
@@ -3843,6 +3856,7 @@ class OrganizationsV1Api(BaseApi):
             "organization_default_presets_ordered",
             "organization_is_cloud_viewable",
             "organization_archived_deletion_interval",
+            "organization_allow_member_project_creation",
         ]
         _all_params.extend(
             [
@@ -3981,6 +3995,14 @@ class OrganizationsV1Api(BaseApi):
                 (
                     "organization.archived_deletion_interval",
                     _params["organization_archived_deletion_interval"],
+                )
+            )
+
+        if _params.get("organization_allow_member_project_creation") is not None:
+            _query_params.append(
+                (
+                    "organization.allow_member_project_creation",
+                    _params["organization_allow_member_project_creation"],
                 )
             )
 

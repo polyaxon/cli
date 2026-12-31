@@ -24,3 +24,4 @@ class V1Organization(BaseAllowSchemaModel):
     auth: Optional[Dict[str, Any]] = None
     plan: Optional[Dict[str, Any]] = None
     usage: Optional[Dict[str, Any]] = None
+    allow_member_project_creation: Optional[bool] = None
